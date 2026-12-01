@@ -92,6 +92,7 @@ class ClusterService : Service() {
         sched = Executors.newScheduledThreadPool(2).also { s ->
             s.scheduleWithFixedDelay({ runCatching { announceAndProbe() } }, 1, 3, TimeUnit.SECONDS)
             s.scheduleWithFixedDelay({ runCatching { Cluster.tick() } }, 5, 5, TimeUnit.SECONDS)
+            s.scheduleWithFixedDelay({ runCatching { KillAll.round(this) } }, 10, 10, TimeUnit.SECONDS)
         }
         Thread(::listen, "discovery").apply { isDaemon = true; start() }
         Thread(::keepRadioAwake, "radio-awake").apply { isDaemon = true; start() }
@@ -159,7 +160,7 @@ class ClusterService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setContentTitle("ClusterSaver")
-            .setContentText(Cluster.state.label)
+            .setContentText(Cluster.state.label + if (KillAll.active) " · Kill all on" else "")
             .setOngoing(true)
             .setContentIntent(open)
             .build()

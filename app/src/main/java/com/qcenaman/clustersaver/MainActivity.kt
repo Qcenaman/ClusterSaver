@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     private lateinit var peersTv: TextView
     private lateinit var urlTv: TextView
     private lateinit var logTv: TextView
+    private lateinit var killTv: TextView
     private lateinit var nameEt: EditText
     private lateinit var shareEt: EditText
     private lateinit var threadsEt: EditText
@@ -187,7 +188,12 @@ class MainActivity : Activity() {
         }
         stopBtn = button("Stop / leave cluster") { Cluster.stop() }
         root.addView(startBtn); root.addView(stopBtn)
-        root.addView(button("Restore frozen apps") { Cluster.restoreApps(); refresh() })
+        root.addView(header("Free memory"))
+        killTv = TextView(this)
+        root.addView(killTv)
+        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. Only remote access (Tailscale, RustDesk, MobileTokenSaver) stays. Nothing is disabled: Restore or a reboot ends it."))
+        root.addView(button("Kill all") { KillAll.start(this); refresh() })
+        root.addView(button("Restore") { KillAll.stop(this); Cluster.restoreApps(); refresh() })
 
         root.addView(header("Log"))
         logTv = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 11f; setTextIsSelectable(true) }
@@ -356,6 +362,7 @@ class MainActivity : Activity() {
         startBtn.isEnabled = !Cluster.busy
         stopBtn.isEnabled = Cluster.state != Cluster.State.IDLE
         peersTv.text = Cluster.peersSummary()
+        killTv.text = KillAll.status()
         logTv.text = Cluster.logText()
     }
 }

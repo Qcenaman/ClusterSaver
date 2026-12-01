@@ -162,7 +162,7 @@ object Cluster {
             main.post {
                 set(State.IDLE)
                 log("Stopped")
-                ClusterService.stop(app)
+                if (KillAll.active) ClusterService.update(app) else ClusterService.stop(app)
             }
         }
     }

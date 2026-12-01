@@ -1,0 +1,93 @@
+package com.qcenaman.clustersaver.core
+
+/** An installed package and the Linux user its processes run as. */
+data class Pkg(val name: String, val uid: Int)
+
+/** What is running right now: process owners and process names. */
+data class Running(val uids: Set<Int>, val names: Set<String>)
+
+/**
+ * Kill all: force-stops everything that isn't needed to run the shared model, and keeps stopping whatever
+ * starts again. Nothing is disabled or suspended, so a reboot or an app crash simply ends it.
+ */
+object KillPlan {
+    /** The only apps kept for their own sake: the ways back into the phone from outside. */
+    val REMOTE_ACCESS = setOf("com.tailscale.ipn", "com.carriez.flutter_hbb", "com.qcenaman.mobiletokensaver")
+
+    /** What the cluster itself runs on. */
+    val CLUSTER = setOf(
+        "com.qcenaman.clustersaver",
+        "com.termux",
+        "com.termux.api",
+        "com.termux.boot",
+        "com.termux.widget",
+        "com.termux.x11",
+        "moe.shizuku.privileged.api",
+    )
+
+    /** System apps above the Safe and Advanced tiers that are stopped anyway: Google Play services and store. */
+    val EXTRA = setOf("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
+
+    private val LINE = Regex("^package:(\\S+)\\s+uid:(\\d+)")
+
+    /** Resource overlays have no process; stopping them frees nothing. */
+    fun isOverlay(p: String): Boolean =
+        p.contains(".overlay.") || p.endsWith(".overlay") || p.contains("auto_generated") || p.endsWith(".rro")
+
+    fun parseKillable(text: String): Set<String> =
+        text.lineSequence().map { it.trim() }.filter { FreezePlan.isValidPackage(it) }.toSet()
+
+    fun listScript(userId: Int): String =
+        "echo USER; pm list packages -U -3 --user $userId; echo SYSTEM; pm list packages -U -s -e --user $userId"
+
+    private fun parsePkgs(text: String): List<Pkg> = text.lineSequence().mapNotNull { line ->
+        val m = LINE.find(line.trim()) ?: return@mapNotNull null
+        val name = m.groupValues[1]
+        if (FreezePlan.isValidPackage(name)) Pkg(name, m.groupValues[2].toInt()) else null
+    }.distinctBy { it.name }.toList()
+
+    /** User apps and enabled system apps from [listScript]'s output. */
+    fun parseLists(output: String): Pair<List<Pkg>, List<Pkg>> =
+        parsePkgs(output.substringAfter("USER", "").substringBefore("SYSTEM")) to
+            parsePkgs(output.substringAfter("SYSTEM", ""))
+
+    /**
+     * Every user app, plus enabled system apps in the Safe and Advanced tiers ([killable]) and [EXTRA].
+     * [keep] is what must stay for the phone to be usable (launcher, keyboard).
+     */
+    fun targets(user: List<Pkg>, system: List<Pkg>, killable: Set<String>, keep: Set<String>): List<Pkg> =
+        (user + system.filter { (it.name in killable || it.name in EXTRA) && !isOverlay(it.name) })
+            .filter { it.name !in REMOTE_ACCESS && it.name !in CLUSTER && it.name !in keep }
+            .distinctBy { it.name }
+            .sortedBy { it.name }
+
+    /** Linux users that more than one package runs as; a process there doesn't say which package it is. */
+    fun sharedUids(all: List<Pkg>): Set<Int> =
+        all.distinctBy { it.name }.groupBy { it.uid }.filter { it.value.size > 1 }.keys
+
+    const val RUNNING_SCRIPT = "ps -A -o UID,NAME"
+
+    fun parseRunning(output: String): Running {
+        val uids = mutableSetOf<Int>()
+        val names = mutableSetOf<String>()
+        output.lineSequence().forEach { line ->
+            val parts = line.trim().split(Regex("\\s+"), 2)
+            val uid = parts[0].toIntOrNull() ?: return@forEach
+            uids += uid % 100000 // the same app under another Android user (Dual Messenger, Secure Folder)
+            if (parts.size == 2) names += parts[1].substringBefore(':')
+        }
+        return Running(uids, names)
+    }
+
+    /**
+     * Which targets have a process. A package with its own Linux user is found by that user, whatever its
+     * processes are called; packages that share one are found by process name.
+     */
+    fun alive(targets: List<Pkg>, shared: Set<Int>, now: Running): List<String> =
+        targets.filter { if (it.uid in shared) it.name in now.names else it.uid in now.uids }.map { it.name }
+
+    /** Stops [packages] and then clears every cached background process (the "cached processes" list). */
+    fun killScript(packages: Collection<String>): String =
+        packages.filter { FreezePlan.isValidPackage(it) }.joinToString("\n") { "am force-stop $it" } +
+            "\nam kill-all\necho KILLED"
+}

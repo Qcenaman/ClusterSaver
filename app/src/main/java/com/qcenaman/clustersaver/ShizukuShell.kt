@@ -36,7 +36,7 @@ object ShizukuShell {
 
 /** Freezes (suspends) user apps while the cluster runs and puts them back afterwards. */
 object Freezer {
-    private fun userId(): Int = android.os.Process.myUserHandle().hashCode()
+    fun userId(): Int = android.os.Process.myUserHandle().hashCode()
 
     fun freeze(ctx: Context, cfg: DeviceConfig): Int {
         if (!ShizukuShell.granted()) {
@@ -78,7 +78,7 @@ object Freezer {
     }
 
     /** Launcher and keyboard must never be frozen. */
-    private fun protectedNow(ctx: Context): Set<String> {
+    fun protectedNow(ctx: Context): Set<String> {
         val s = mutableSetOf(ctx.packageName)
         runCatching {
             val home = android.content.Intent(android.content.Intent.ACTION_MAIN)
