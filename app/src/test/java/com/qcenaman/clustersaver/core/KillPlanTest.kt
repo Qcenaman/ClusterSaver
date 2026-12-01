@@ -25,7 +25,7 @@ class KillPlanTest {
     """.trimIndent()
 
     @Test
-    fun killsUserAppsAndListedSystemAppsIncludingTailscaleAndRustDesk() {
+    fun killsUserAppsAndListedSystemAppsAndRustDeskButKeepsTailscale() {
         val (user, system) = KillPlan.parseLists(lists)
         assertEquals(6, user.size)
         assertEquals(7, system.size)
@@ -33,7 +33,7 @@ class KillPlanTest {
         assertEquals(
             listOf(
                 "com.carriez.flutter_hbb", "com.google.android.gms", "com.samsung.android.dialer",
-                "com.sec.bloat", "com.tailscale.ipn", "com.whatsapp",
+                "com.sec.bloat", "com.whatsapp",
             ),
             targets.map { it.name },
         )

@@ -102,10 +102,6 @@ object Prefs {
     fun frozen(ctx: Context): Set<String> = sp(ctx).getStringSet("frozen", emptySet())!!.toSet()
     fun setFrozen(ctx: Context, s: Set<String>) = sp(ctx).edit().putStringSet("frozen", s).commit()
 
-    /** Kill all stopped a connected Tailscale and it hasn't been reconnected yet. */
-    fun tailscaleDown(ctx: Context): Boolean = sp(ctx).getBoolean("tailscaleDown", false)
-    fun setTailscaleDown(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("tailscaleDown", v).commit()
-
     fun setupDone(ctx: Context): Boolean = sp(ctx).getBoolean("setupDone", false)
     fun setSetupDone(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("setupDone", v).apply()
 }

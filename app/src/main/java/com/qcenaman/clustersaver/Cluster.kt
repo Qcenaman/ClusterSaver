@@ -84,8 +84,6 @@ object Cluster {
             app = ctx.applicationContext
             role = Prefs.config(app).role
             paired = Prefs.paired(app)
-            // The app (or the phone) restarted while Kill all had Tailscale stopped: bring it back.
-            if (Prefs.tailscaleDown(app)) io.execute { Tailscale.reconnectIfNeeded(app) }
         }
     }
 

@@ -11,16 +11,11 @@ data class Running(val uids: Set<Int>, val names: Set<String>)
  * starts again. Nothing is disabled or suspended, so a reboot or an app crash simply ends it.
  */
 object KillPlan {
-    /** The only app kept for its own sake. Tailscale and RustDesk are stopped too; the cluster only needs Wi-Fi. */
-    val REMOTE_ACCESS = setOf("com.qcenaman.mobiletokensaver")
-
-    const val TAILSCALE = "com.tailscale.ipn"
-    const val TAILSCALE_CONNECT = "com.tailscale.ipn.CONNECT_VPN"
-    const val TAILSCALE_RECEIVER = "com.tailscale.ipn.IPNReceiver"
-
-    /** Shell command that brings the Tailscale VPN back after Kill all. */
-    const val TAILSCALE_RECONNECT_SCRIPT =
-        "am broadcast --include-stopped-packages -a $TAILSCALE_CONNECT -n $TAILSCALE/.IPNReceiver"
+    /**
+     * Kept so the phone can still be reached from outside: MobileTokenSaver and the Tailscale link it is
+     * published through. RustDesk is not kept.
+     */
+    val REMOTE_ACCESS = setOf("com.tailscale.ipn", "com.qcenaman.mobiletokensaver")
 
     /** What the cluster itself runs on. */
     val CLUSTER = setOf(
