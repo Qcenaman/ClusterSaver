@@ -43,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var urlTv: TextView
     private lateinit var logTv: TextView
     private lateinit var killTv: TextView
+    private lateinit var splitTv: TextView
     private lateinit var nameEt: EditText
     private lateinit var shareEt: EditText
     private lateinit var threadsEt: EditText
@@ -173,6 +174,9 @@ class MainActivity : Activity() {
         profRow.addView(button("Edit") { editProfile(profileSp.selectedItemPosition) })
         profRow.addView(button("Delete") { deleteProfile(profileSp.selectedItemPosition) })
         hostBox.addView(profRow)
+        hostBox.addView(header("Model split"))
+        splitTv = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true) }
+        hostBox.addView(splitTv)
         hostBox.addView(header("Workers"))
         peersTv = TextView(this)
         hostBox.addView(peersTv)
@@ -191,7 +195,7 @@ class MainActivity : Activity() {
         root.addView(header("Free memory"))
         killTv = TextView(this)
         root.addView(killTv)
-        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. Only remote access (Tailscale, RustDesk, MobileTokenSaver) stays. Nothing is disabled: Restore or a reboot ends it."))
+        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. Tailscale and RustDesk are stopped too; only MobileTokenSaver stays. Nothing is disabled: Restore or a reboot ends it, and Tailscale is reconnected."))
         root.addView(button("Kill all") { KillAll.start(this); refresh() })
         root.addView(button("Restore") { KillAll.stop(this); Cluster.restoreApps(); refresh() })
 
@@ -351,6 +355,7 @@ class MainActivity : Activity() {
             (if (Prefs.setupDone(this)) "✓" else "✗") + " llama.cpp built",
             (if (batteryOk) "✓" else "✗") + " battery unrestricted",
             "Frozen apps: ${Prefs.frozen(this).size}",
+            if (st == Cluster.State.WORKER_RUNNING && Cluster.heldMb > 0) "Holding ${Cluster.heldMb} MB for the host" else "Holding nothing for a host",
             "Wi-Fi IP: ${Net.localIp() ?: "none"}",
             "Device ID: ${Prefs.deviceId(this)}",
             "Memory speed: " + (if (Bench.lastGbps > 0) String.format(java.util.Locale.US, "%.1f GB/s", Bench.lastGbps) else "measured on Start") +
@@ -363,6 +368,7 @@ class MainActivity : Activity() {
         stopBtn.isEnabled = Cluster.state != Cluster.State.IDLE
         peersTv.text = Cluster.peersSummary()
         killTv.text = KillAll.status()
+        splitTv.text = Cluster.splitText.ifEmpty { "Shown here once a model is loading" }
         logTv.text = Cluster.logText()
     }
 }

@@ -11,8 +11,16 @@ data class Running(val uids: Set<Int>, val names: Set<String>)
  * starts again. Nothing is disabled or suspended, so a reboot or an app crash simply ends it.
  */
 object KillPlan {
-    /** The only apps kept for their own sake: the ways back into the phone from outside. */
-    val REMOTE_ACCESS = setOf("com.tailscale.ipn", "com.carriez.flutter_hbb", "com.qcenaman.mobiletokensaver")
+    /** The only app kept for its own sake. Tailscale and RustDesk are stopped too; the cluster only needs Wi-Fi. */
+    val REMOTE_ACCESS = setOf("com.qcenaman.mobiletokensaver")
+
+    const val TAILSCALE = "com.tailscale.ipn"
+    const val TAILSCALE_CONNECT = "com.tailscale.ipn.CONNECT_VPN"
+    const val TAILSCALE_RECEIVER = "com.tailscale.ipn.IPNReceiver"
+
+    /** Shell command that brings the Tailscale VPN back after Kill all. */
+    const val TAILSCALE_RECONNECT_SCRIPT =
+        "am broadcast --include-stopped-packages -a $TAILSCALE_CONNECT -n $TAILSCALE/.IPNReceiver"
 
     /** What the cluster itself runs on. */
     val CLUSTER = setOf(

@@ -48,6 +48,7 @@ object Scripts {
           [ -n "@P" ] || return 1
           echo "CPUS=@(awk '/Cpus_allowed_list/{print @2}' /proc/@P/status)"
           echo "CGROUP=@(tr '\n' ' ' < /proc/@P/cgroup)"
+          echo "RSS=@(awk '/VmRSS/{print @2}' /proc/@P/status)"
         }
     """.trimIndent().replace('@', '$')
 
@@ -151,6 +152,10 @@ object Scripts {
 
     /** Cores and scheduler group of the running rpc-server. */
     fun health(): String = HELPERS + "\ncs_health || echo NO_RPC\n"
+
+    /** What llama-server said about where the weights went when it loaded the model. */
+    fun splitInfo(): String =
+        "grep -E 'model buffer size|offloaded [0-9]+/[0-9]+ layers' \"\$HOME/cs-server.log\" 2>/dev/null | tail -n 24\necho SPLIT_DONE\n"
 
     fun stopServer(): String = "pkill -f 'build/bin/llama-server' || true\necho STOPPED\n"
 

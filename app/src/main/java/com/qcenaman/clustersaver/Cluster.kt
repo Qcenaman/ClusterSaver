@@ -5,12 +5,15 @@ import android.os.Handler
 import android.os.Looper
 import com.qcenaman.clustersaver.core.Announcement
 import com.qcenaman.clustersaver.core.Cores
+import com.qcenaman.clustersaver.core.Held
 import com.qcenaman.clustersaver.core.Member
 import com.qcenaman.clustersaver.core.ModelProfile
 import com.qcenaman.clustersaver.core.Paired
 import com.qcenaman.clustersaver.core.PeerSeen
 import com.qcenaman.clustersaver.core.Planner
 import com.qcenaman.clustersaver.core.Scripts
+import com.qcenaman.clustersaver.core.Share
+import com.qcenaman.clustersaver.core.SplitView
 import java.net.InetAddress
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -66,12 +69,23 @@ object Cluster {
     @Volatile private var hostSeenMs = 0L
     @Volatile private var ticks = 0
     @Volatile private var throttled = false
+    @Volatile private var shares: List<Share> = emptyList()
+
+    /** Host: how the model is spread over the devices, as text bars. */
+    @Volatile var splitText = ""
+        private set
+
+    /** Worker: memory the local rpc-server holds right now (mostly its part of the model). */
+    @Volatile var heldMb = 0L
+        private set
 
     fun init(ctx: Context) {
         if (!::app.isInitialized) {
             app = ctx.applicationContext
             role = Prefs.config(app).role
             paired = Prefs.paired(app)
+            // The app (or the phone) restarted while Kill all had Tailscale stopped: bring it back.
+            if (Prefs.tailscaleDown(app)) io.execute { Tailscale.reconnectIfNeeded(app) }
         }
     }
 
@@ -128,6 +142,8 @@ object Cluster {
         throttled = false
         hostAddr = null
         ticks = 0
+        splitText = ""
+        heldMb = 0
         activeEndpoints = emptyList()
         set(State.STARTING)
         ClusterService.start(app)
@@ -245,6 +261,7 @@ object Cluster {
             } else fail("llama-server didn't start:\n$tail")
             "server-log" -> log("Server log:\n$tail")
             "health" -> noteHealth(stdout)
+            "split" -> noteSplit(stdout)
             else -> Unit
         }
     }
@@ -257,6 +274,7 @@ object Cluster {
 
     /** Tells the user when Android moves llama.cpp to slow cores, and when it comes back. */
     private fun noteHealth(stdout: String) {
+        Scripts.parseValue(stdout, "RSS")?.toLongOrNull()?.let { heldMb = it / 1024; notifyUi() }
         val group = Scripts.parseValue(stdout, "CGROUP") ?: return
         val cpus = Scripts.parseValue(stdout, "CPUS").orEmpty()
         val now = Cores.throttled(group)
@@ -267,6 +285,19 @@ object Cluster {
                 "Check that battery is Unrestricted for both Termux and ClusterSaver."
             else "llama.cpp is back on its normal cores ($cpus)"
         )
+    }
+
+    private fun deviceNames(): Map<String, String> = shares.associate { it.member.endpoint to it.member.name }
+
+    /** What llama-server really allocated on each device, once the model is loaded. */
+    private fun noteSplit(stdout: String) {
+        val hostName = shares.firstOrNull { it.member.endpoint.startsWith(Planner.LOCAL_PREFIX) }?.member?.name
+            ?: "${Prefs.config(app).name} (host)"
+        val names = deviceNames()
+        val held = SplitView.merge(SplitView.parse(stdout).map { Held(SplitView.label(it.name, names, hostName), it.mb) })
+        if (held.isEmpty()) return
+        splitText = "Loaded" + (SplitView.layers(stdout)?.let { " – $it" } ?: "") + ":\n" + SplitView.bars(held)
+        notifyUi()
     }
 
     fun onAnnouncement(a: Announcement) {
@@ -353,6 +384,8 @@ object Cluster {
         if (!Planner.fits(usable, modelBytes)) {
             log("Warning: ${Planner.totalUsableMb(usable)} MB usable for ${modelBytes / 1_048_576} MB of weights – it may not fit. Trying anyway.")
         }
+        this.shares = shares
+        splitText = "Planned (real numbers follow once loaded):\n" + SplitView.bars(shares.map { Held(it.member.name, it.mb) })
         activeEndpoints = shares.map { it.member.endpoint }
         loadingSince = System.currentTimeMillis()
         healthFails = 0
@@ -419,6 +452,7 @@ object Cluster {
                 main.post {
                     set(State.SERVING)
                     log("Model loaded. Chat at ${serverUrl()}")
+                    TermuxRunner.run(app, "split", Scripts.splitInfo())
                 }
             } else if (h == -1 && now - loadingSince > 60_000) crashed()
         } else {

@@ -25,13 +25,16 @@ class KillPlanTest {
     """.trimIndent()
 
     @Test
-    fun killsUserAppsAndListedSystemAppsButNeverTheWayBackIn() {
+    fun killsUserAppsAndListedSystemAppsIncludingTailscaleAndRustDesk() {
         val (user, system) = KillPlan.parseLists(lists)
         assertEquals(6, user.size)
         assertEquals(7, system.size)
         val targets = KillPlan.targets(user, system, killable, keep = setOf("com.sec.android.app.launcher"))
         assertEquals(
-            listOf("com.google.android.gms", "com.samsung.android.dialer", "com.sec.bloat", "com.whatsapp"),
+            listOf(
+                "com.carriez.flutter_hbb", "com.google.android.gms", "com.samsung.android.dialer",
+                "com.sec.bloat", "com.tailscale.ipn", "com.whatsapp",
+            ),
             targets.map { it.name },
         )
     }
