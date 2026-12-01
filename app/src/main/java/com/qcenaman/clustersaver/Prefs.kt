@@ -4,8 +4,10 @@ import android.content.Context
 import android.os.Build
 import com.qcenaman.clustersaver.core.FreezePlan
 import com.qcenaman.clustersaver.core.ModelProfile
+import com.qcenaman.clustersaver.core.Paired
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 enum class Role { WORKER, HOST }
 
@@ -13,6 +15,7 @@ data class DeviceConfig(
     val name: String,
     val role: Role,
     val sharePct: Int,
+    /** 0 = automatic: one thread per fast core llama.cpp is allowed to use. */
     val threads: Int,
     val rpcPort: Int,
     val keep: String,
@@ -24,15 +27,14 @@ object Prefs {
 
     private fun defaultShare(): Int = if (Build.MODEL.uppercase().startsWith("SM-S928")) 60 else 100
 
-    fun defaultThreads(): Int = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
-
     fun config(ctx: Context): DeviceConfig {
         val p = sp(ctx)
         return DeviceConfig(
             name = p.getString("name", null) ?: Build.MODEL,
             role = runCatching { Role.valueOf(p.getString("role", Role.WORKER.name)!!) }.getOrDefault(Role.WORKER),
             sharePct = p.getInt("share", defaultShare()),
-            threads = p.getInt("threads", defaultThreads()),
+            // New key: the fixed number saved by v0.1 is dropped in favour of automatic.
+            threads = p.getInt("threads2", 0),
             rpcPort = p.getInt("rpcPort", 50052),
             keep = p.getString("keep", null) ?: FreezePlan.DEFAULT_KEEP.joinToString(", "),
             freeze = p.getBoolean("freeze", true),
@@ -44,11 +46,37 @@ object Prefs {
             .putString("name", c.name)
             .putString("role", c.role.name)
             .putInt("share", c.sharePct.coerceIn(1, 100))
-            .putInt("threads", c.threads.coerceIn(1, 64))
+            .putInt("threads2", c.threads.coerceIn(0, 64))
             .putInt("rpcPort", c.rpcPort)
             .putString("keep", c.keep)
             .putBoolean("freeze", c.freeze)
             .apply()
+    }
+
+    /** Made once and kept for good, so a host recognises this device after its IP changes. */
+    fun deviceId(ctx: Context): String {
+        val p = sp(ctx)
+        p.getString("deviceId", null)?.let { return it }
+        val id = UUID.randomUUID().toString().replace("-", "").take(12)
+        p.edit().putString("deviceId", id).commit()
+        return id
+    }
+
+    fun paired(ctx: Context): List<Paired> {
+        val raw = sp(ctx).getString("paired", null) ?: return emptyList()
+        return runCatching {
+            val a = JSONArray(raw)
+            List(a.length()) { i ->
+                val o = a.getJSONObject(i)
+                Paired(o.getString("id"), o.getString("name"), o.getString("ip"), o.getInt("port"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun savePaired(ctx: Context, list: List<Paired>) {
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("ip", it.ip).put("port", it.port)) }
+        sp(ctx).edit().putString("paired", a.toString()).apply()
     }
 
     fun profiles(ctx: Context): MutableList<ModelProfile> {

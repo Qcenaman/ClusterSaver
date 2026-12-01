@@ -3,15 +3,61 @@ package com.qcenaman.clustersaver.core
 /** Bash scripts sent to Termux. Every script logs to a file and prints its tail so results come back short. */
 object Scripts {
     const val SERVER_PORT = 8080
+
+    /**
+     * llama-server --override-tensor value that keeps the output layer and token embedding inside
+     * llama-server on the host. Otherwise they go to the last worker and a score per vocabulary entry
+     * crosses Wi-Fi on every token.
+     */
+    const val HOST_TENSORS = "^(output|token_embd)\\.weight\$=CPU"
+
     private const val BIN = "\$HOME/llama.cpp/build/bin"
     private val FILE = Regex("^[A-Za-z0-9._-]+\\.gguf$")
     private val ENDPOINT = Regex("^\\d{1,3}(\\.\\d{1,3}){3}:\\d{1,5}$")
     private val BIND = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
+    /**
+     * Shell helpers, written with '@' in place of the dollar sign.
+     * cs_threads: one thread per fast core this process may use (top frequency within 80% of the best), 2 to 6.
+     * cs_health: which cores and which scheduler group rpc-server is in right now.
+     */
+    private val HELPERS = """
+        cs_threads() {
+          cpus=""
+          for r in @(awk '/Cpus_allowed_list/{print @2}' /proc/self/status | tr ',' ' '); do
+            cpus="@cpus @(seq @{r%-*} @{r#*-})"
+          done
+          top=0
+          for c in @cpus; do
+            f=@(cat /sys/devices/system/cpu/cpu@c/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0)
+            [ "@{f:-0}" -gt "@top" ] && top=@f
+          done
+          n=0; all=0
+          for c in @cpus; do
+            all=@((all+1))
+            f=@(cat /sys/devices/system/cpu/cpu@c/cpufreq/cpuinfo_max_freq 2>/dev/null || echo 0)
+            [ "@top" -gt 0 ] && [ @(( @{f:-0} * 10 )) -ge @(( top * 8 )) ] && n=@((n+1))
+          done
+          [ "@top" -eq 0 ] && n=@((all/2))
+          [ "@n" -lt 2 ] && n=2
+          [ "@n" -gt 6 ] && n=6
+          echo @n
+        }
+        cs_health() {
+          P=@(pgrep -f 'build/bin/rpc-server' | head -n1)
+          [ -n "@P" ] || return 1
+          echo "CPUS=@(awk '/Cpus_allowed_list/{print @2}' /proc/@P/status)"
+          echo "CGROUP=@(tr '\n' ' ' < /proc/@P/cgroup)"
+        }
+    """.trimIndent().replace('@', '$')
+
     fun quote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
     private fun logged(name: String, body: String): String =
         "LOG=\"\$HOME/cs-$name.log\"\n(\n$body\n) > \"\$LOG\" 2>&1\nrc=\$?\ntail -n 15 \"\$LOG\"\nexit \$rc\n"
+
+    /** 0 threads means "work it out on the device". */
+    private fun threadsLine(threads: Int): String = if (threads > 0) "T=$threads" else "T=\$(cs_threads)"
 
     fun setup(): String = logged(
         "setup",
@@ -34,16 +80,17 @@ object Scripts {
 
     fun startRpc(bind: String, port: Int, threads: Int): String {
         require(BIND.matches(bind)) { "bad bind address" }
-        require(port in 1..65535 && threads in 1..64)
+        require(port in 1..65535 && threads in 0..64)
         return logged(
             "rpc-start",
-            """
+            HELPERS + "\n" + """
             termux-wake-lock || true
             pkill -f 'build/bin/rpc-server' || true
             sleep 1
-            nohup $BIN/rpc-server -H $bind -p $port -t $threads -c > "${'$'}HOME/cs-rpc.log" 2>&1 &
+            ${threadsLine(threads)}
+            nohup $BIN/rpc-server -H $bind -p $port -t "${'$'}T" -c > "${'$'}HOME/cs-rpc.log" 2>&1 &
             sleep 3
-            if pgrep -f 'build/bin/rpc-server' > /dev/null; then echo RPC_OK; else tail -n 20 "${'$'}HOME/cs-rpc.log"; exit 1; fi
+            if cs_health; then echo "THREADS=${'$'}T"; echo RPC_OK; else tail -n 20 "${'$'}HOME/cs-rpc.log"; exit 1; fi
             """.trimIndent()
         )
     }
@@ -67,24 +114,43 @@ object Scripts {
         )
     }
 
-    fun startServer(file: String, endpoints: List<String>, split: List<Long>, ctx: Int, threads: Int): String {
+    fun startServer(
+        file: String,
+        endpoints: List<String>,
+        split: List<Long>,
+        ctx: Int,
+        threads: Int,
+        keepOutputOnHost: Boolean = true,
+    ): String {
         require(FILE.matches(file))
         require(endpoints.isNotEmpty() && endpoints.size == split.size)
         require(endpoints.all { ENDPOINT.matches(it) })
-        require(ctx in 256..262144 && threads in 1..64)
+        require(ctx in 256..262144 && threads in 0..64)
         val rpc = endpoints.joinToString(",")
         val ts = split.joinToString(",") { it.coerceAtLeast(1).toString() }
+        // Only pass the option if this llama.cpp build knows it (older Termux builds don't).
+        val override = if (keepOutputOnHost) {
+            "if $BIN/llama-server --help 2>&1 | grep -q -e '--override-tensor'; then OT='$HOST_TENSORS'; fi"
+        } else ":"
         return logged(
             "server-start",
-            """
+            HELPERS + "\n" + """
             pkill -f 'build/bin/llama-server' || true
             sleep 1
-            nohup $BIN/llama-server -m "${'$'}HOME/models/$file" --rpc $rpc --tensor-split $ts -ngl 999 -c $ctx -t $threads --host 0.0.0.0 --port $SERVER_PORT > "${'$'}HOME/cs-server.log" 2>&1 &
+            ${threadsLine(threads)}
+            OT=""
+            $override
+            nohup $BIN/llama-server -m "${'$'}HOME/models/$file" --rpc $rpc --tensor-split $ts -ngl 999 ${'$'}{OT:+-ot "${'$'}OT"} -c $ctx -t "${'$'}T" --host 0.0.0.0 --port $SERVER_PORT > "${'$'}HOME/cs-server.log" 2>&1 &
             sleep 2
+            echo "THREADS=${'$'}T"
+            echo "OVERRIDE=${'$'}{OT:+on}"
             echo SERVER_STARTED
             """.trimIndent()
         )
     }
+
+    /** Cores and scheduler group of the running rpc-server. */
+    fun health(): String = HELPERS + "\ncs_health || echo NO_RPC\n"
 
     fun stopServer(): String = "pkill -f 'build/bin/llama-server' || true\necho STOPPED\n"
 
@@ -93,9 +159,11 @@ object Scripts {
 
     fun serverLogTail(): String = "tail -n 25 \"\$HOME/cs-server.log\" 2>/dev/null || echo 'no server log'\n"
 
-    fun parseSize(stdout: String): Long? =
-        stdout.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("SIZE=") }
-            ?.removePrefix("SIZE=")?.toLongOrNull()
+    /** Value of a KEY=value line a script printed. */
+    fun parseValue(stdout: String, key: String): String? =
+        stdout.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("$key=") }?.removePrefix("$key=")
+
+    fun parseSize(stdout: String): Long? = parseValue(stdout, "SIZE")?.toLongOrNull()
 
     fun fileFromUrl(url: String): String = url.substringBefore('?').substringAfterLast('/')
 

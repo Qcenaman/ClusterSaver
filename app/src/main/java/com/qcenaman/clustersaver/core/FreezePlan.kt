@@ -38,6 +38,12 @@ object FreezePlan {
             .joinToString("\n") { "am force-stop $it; pm suspend --user $userId $it > /dev/null 2>&1" } +
             "\nam kill-all\necho FROZEN"
 
+    /** Shell (Shizuku) commands that take apps off battery limits: the same as Unrestricted in Settings. */
+    fun unrestrictScript(packages: List<String>): String =
+        packages.filter { isValidPackage(it) }.joinToString("\n") {
+            "cmd deviceidle whitelist +$it > /dev/null 2>&1; cmd appops set $it RUN_ANY_IN_BACKGROUND allow > /dev/null 2>&1"
+        } + "\necho UNRESTRICTED"
+
     fun restoreScript(packages: List<String>, userId: Int): String =
         packages.filter { isValidPackage(it) }
             .joinToString("\n") { "pm unsuspend --user $userId $it > /dev/null 2>&1" } +

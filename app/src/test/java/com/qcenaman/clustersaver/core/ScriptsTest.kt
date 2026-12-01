@@ -7,19 +7,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScriptsTest {
+    private val endpoints = listOf("127.0.0.1:50052", "192.168.1.20:50052")
+
     @Test
     fun serverCommandHasSplitAndRpc() {
-        val s = Scripts.startServer(
-            "Qwen3-14B-Q4_K_M.gguf",
-            listOf("127.0.0.1:50052", "192.168.1.20:50052"),
-            listOf(8976, 3585),
-            4096,
-            4,
-        )
+        val s = Scripts.startServer("Qwen3-14B-Q4_K_M.gguf", endpoints, listOf(8976, 3585), 4096, 4)
         assertTrue(s.contains("--rpc 127.0.0.1:50052,192.168.1.20:50052"))
         assertTrue(s.contains("--tensor-split 8976,3585"))
         assertTrue(s.contains("-ngl 999"))
         assertTrue(s.contains("\$HOME/models/Qwen3-14B-Q4_K_M.gguf"))
+        assertFalse(s.contains("@"))
+    }
+
+    @Test
+    fun serverKeepsTheOutputLayerOnTheHostWhenTheBuildCan() {
+        val s = Scripts.startServer("m.gguf", endpoints, listOf(1, 1), 4096, 4)
+        assertTrue(s.contains("grep -q -e '--override-tensor'; then OT='^(output|token_embd)\\.weight\$=CPU'; fi"))
+        assertTrue(s.contains("\${OT:+-ot \"\$OT\"}"))
+        assertFalse(Scripts.startServer("m.gguf", endpoints, listOf(1, 1), 4096, 4, keepOutputOnHost = false).contains("--override-tensor"))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -38,9 +43,10 @@ class ScriptsTest {
     }
 
     @Test
-    fun parseSize() {
+    fun parseValues() {
         assertEquals(1234L, Scripts.parseSize("downloading\nSIZE=1234\n"))
         assertNull(Scripts.parseSize("nothing"))
+        assertEquals("0-6", Scripts.parseValue("CPUS=0-6\nCGROUP=4:cpuset:/foreground \nTHREADS=5\nRPC_OK", "CPUS"))
     }
 
     @Test
@@ -51,7 +57,10 @@ class ScriptsTest {
     }
 
     @Test
-    fun rpcBindsWhereAsked() {
-        assertTrue(Scripts.startRpc("0.0.0.0", 50052, 6).contains("rpc-server -H 0.0.0.0 -p 50052 -t 6 -c"))
+    fun rpcBindsWhereAskedWithFixedOrAutomaticThreads() {
+        val fixed = Scripts.startRpc("0.0.0.0", 50052, 6)
+        assertTrue(fixed.contains("T=6\n"))
+        assertTrue(fixed.contains("rpc-server -H 0.0.0.0 -p 50052 -t \"\$T\" -c"))
+        assertTrue(Scripts.startRpc("0.0.0.0", 50052, 0).contains("T=\$(cs_threads)\n"))
     }
 }

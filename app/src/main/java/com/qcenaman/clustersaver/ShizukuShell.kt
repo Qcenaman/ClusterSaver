@@ -66,6 +66,17 @@ object Freezer {
         return list.size
     }
 
+    /**
+     * Takes ClusterSaver and Termux off Android's battery limits, so llama.cpp isn't slowed down or
+     * stopped once the screen is off. Same as choosing Unrestricted in Settings. False if Shizuku isn't ready.
+     */
+    fun unrestrictBattery(ctx: Context): Boolean {
+        if (!ShizukuShell.granted()) return false
+        return runCatching {
+            ShizukuShell.exec(FreezePlan.unrestrictScript(listOf(ctx.packageName, TermuxRunner.PACKAGE))).first == 0
+        }.getOrDefault(false)
+    }
+
     /** Launcher and keyboard must never be frozen. */
     private fun protectedNow(ctx: Context): Set<String> {
         val s = mutableSetOf(ctx.packageName)

@@ -19,6 +19,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -26,7 +27,12 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.integration.android.IntentIntegrator
+import com.journeyapps.barcodescanner.BarcodeEncoder
 import com.qcenaman.clustersaver.core.ModelProfile
+import com.qcenaman.clustersaver.core.Paired
+import com.qcenaman.clustersaver.core.Pairing
 import com.qcenaman.clustersaver.core.Scripts
 import rikka.shizuku.Shizuku
 
@@ -149,12 +155,13 @@ class MainActivity : Activity() {
         root.addView(label("Role")); root.addView(roleGroup)
         root.addView(label("Share of free memory to give (%)"))
         shareEt = edit(InputType.TYPE_CLASS_NUMBER); root.addView(shareEt)
-        root.addView(label("CPU threads"))
+        root.addView(label("CPU threads (0 = automatic: one per fast core)"))
         threadsEt = edit(InputType.TYPE_CLASS_NUMBER); root.addView(threadsEt)
         freezeCb = CheckBox(this).apply { text = "Freeze other apps while running" }
         root.addView(freezeCb)
         root.addView(label("Apps to keep running (package names, comma separated)"))
         keepEt = edit(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE); root.addView(keepEt)
+        root.addView(button("Show pairing QR code (on a worker)") { showQr() })
 
         hostBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hostBox.addView(header("Model (host only)"))
@@ -169,6 +176,8 @@ class MainActivity : Activity() {
         peersTv = TextView(this)
         hostBox.addView(peersTv)
         hostBox.addView(button("Rebalance now (reload with current devices)") { Cluster.rebalance() })
+        hostBox.addView(button("Scan a worker's QR code") { scanQr() })
+        hostBox.addView(button("Forget paired workers") { Cluster.forgetPaired(); refresh() })
         root.addView(hostBox)
 
         root.addView(header("Run"))
@@ -259,6 +268,56 @@ class MainActivity : Activity() {
         bindProfiles(0)
     }
 
+    /** Worker: a QR code with this device's permanent ID and address. Closes itself so it can't burn in. */
+    private fun showQr() {
+        saveConfig()
+        val cfg = Prefs.config(this)
+        val ip = Net.localIp()
+        if (ip == null) {
+            Toast.makeText(this, "Connect to Wi-Fi first", Toast.LENGTH_LONG).show()
+            return
+        }
+        val text = Pairing.qr(Paired(Prefs.deviceId(this), cfg.name, ip, cfg.rpcPort))
+        val size = dp(260)
+        val image = ImageView(this).apply {
+            setImageBitmap(BarcodeEncoder().encodeBitmap(text, BarcodeFormat.QR_CODE, size, size))
+            setPadding(dp(16), dp(16), dp(16), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Scan this on the host")
+            .setMessage("${cfg.name} · $ip")
+            .setView(image)
+            .setPositiveButton("Done", null)
+            .show()
+        image.postDelayed({ if (dialog.isShowing) dialog.dismiss() }, 60_000)
+    }
+
+    private fun scanQr() {
+        IntentIntegrator(this)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("Point at the QR code on the worker")
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+            .initiateScan()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data)
+        if (result == null) {
+            super.onActivityResult(requestCode, resultCode, data)
+            return
+        }
+        val text = result.contents ?: return
+        val worker = Pairing.parse(text)
+        if (worker == null) {
+            Toast.makeText(this, "That isn't a ClusterSaver worker code", Toast.LENGTH_LONG).show()
+        } else {
+            Cluster.addPaired(worker)
+        }
+        refresh()
+    }
+
     private fun askBattery() {
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         Toast.makeText(this, "Also set Termux's battery usage to Unrestricted", Toast.LENGTH_LONG).show()
@@ -287,6 +346,9 @@ class MainActivity : Activity() {
             (if (batteryOk) "✓" else "✗") + " battery unrestricted",
             "Frozen apps: ${Prefs.frozen(this).size}",
             "Wi-Fi IP: ${Net.localIp() ?: "none"}",
+            "Device ID: ${Prefs.deviceId(this)}",
+            "Memory speed: " + (if (Bench.lastGbps > 0) String.format(java.util.Locale.US, "%.1f GB/s", Bench.lastGbps) else "measured on Start") +
+                ", ${Bench.fastCores()} fast cores",
         ).joinToString("\n")
         shizukuBtn.visibility = if (shizukuOk) View.GONE else View.VISIBLE
         termuxBtn.visibility = if (termuxOk || !termuxInstalled) View.GONE else View.VISIBLE

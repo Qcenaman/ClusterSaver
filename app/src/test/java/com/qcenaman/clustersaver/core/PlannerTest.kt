@@ -11,6 +11,8 @@ class PlannerTest {
     private val flip = Member("192.168.1.21:50052", "Flip", 4_000, 100)
     private val tiny = Member("192.168.1.22:50052", "Note9", 1_200, 100)
 
+    private val gb = 1024L * 1024 * 1024
+
     @Test
     fun usableRespectsReserveAndShare() {
         assertEquals(8_976, Planner.usableMb(host))
@@ -28,8 +30,28 @@ class PlannerTest {
     @Test
     fun fitCheck() {
         val all = listOf(host, s24, flip)
-        assertTrue(Planner.fits(all, 9L * 1024 * 1024 * 1024))
-        assertFalse(Planner.fits(all, 18L * 1024 * 1024 * 1024))
+        assertTrue(Planner.fits(all, 9 * gb))
+        assertFalse(Planner.fits(all, 18 * gb))
+    }
+
+    @Test
+    fun fastestDevicesAreFilledFirstAndTheRestLeftOut() {
+        val tab = Member("127.0.0.1:50052", "Tab", 10_000, 100, 20.0)
+        val fast = Member("192.168.1.20:50052", "S24", 9_000, 100, 30.0)
+        val slow = Member("192.168.1.21:50052", "Flip", 6_000, 100, 10.0)
+        // 8 GB of weights need 9523 MB: the S24 takes its full 7976, the tablet the rest, the Flip nothing.
+        val plan = Planner.plan(listOf(slow, tab, fast), 8 * gb)
+        assertEquals(listOf("Tab" to 1_547L, "S24" to 7_976L), plan.map { it.member.name to it.mb })
+    }
+
+    @Test
+    fun tightFitUsesEveryDeviceByItsMemory() {
+        val tab = Member("127.0.0.1:50052", "Tab", 10_000, 100, 20.0)
+        val fast = Member("192.168.1.20:50052", "S24", 9_000, 100, 30.0)
+        val plan = Planner.plan(listOf(tab, fast), 30 * gb)
+        assertEquals(listOf(8_976L, 7_976L), plan.map { it.mb })
+        // The host gives up room for the tensors llama-server keeps itself.
+        assertEquals(listOf(7_976L, 7_976L), Planner.plan(listOf(tab, fast), 30 * gb, 1_000).map { it.mb })
     }
 
     @Test

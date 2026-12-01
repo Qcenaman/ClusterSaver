@@ -13,8 +13,10 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import com.qcenaman.clustersaver.core.Announcement
+import com.qcenaman.clustersaver.core.Pairing
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -33,10 +35,16 @@ object Discovery {
         }
     }
 
+    /** Straight to one device, for routers that drop broadcasts. */
+    fun sendTo(text: String, to: InetAddress) {
+        val data = text.toByteArray()
+        runCatching { DatagramSocket().use { it.send(DatagramPacket(data, data.size, to, Net.DISCOVERY_PORT)) } }
+    }
+
     fun sendLeaving(ctx: Context) {
         val cfg = Prefs.config(ctx)
         val ip = Net.localIp() ?: return
-        val a = Announcement(cfg.name, ip, cfg.rpcPort, 0, cfg.sharePct, false, true)
+        val a = Announcement(cfg.name, ip, cfg.rpcPort, 0, cfg.sharePct, false, true, Prefs.deviceId(ctx), Bench.lastGbps)
         repeat(3) {
             send(a)
             Thread.sleep(300)
@@ -49,8 +57,10 @@ class ClusterService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var multicast: WifiManager.MulticastLock? = null
     private var wifi: WifiManager.WifiLock? = null
+    private var wifiLowLatency: WifiManager.WifiLock? = null
     private var sched: ScheduledExecutorService? = null
     @Volatile private var socket: DatagramSocket? = null
+    @Volatile private var alive = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,18 +79,33 @@ class ClusterService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClusterSaver:run").apply { acquire() }
         val wm = applicationContext.getSystemService(WifiManager::class.java)
         multicast = wm.createMulticastLock("ClusterSaver").apply { setReferenceCounted(false); acquire() }
+        // Keep Wi-Fi out of power save: a sleeping radio adds latency to every token.
         @Suppress("DEPRECATION")
         wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ClusterSaver").apply {
             setReferenceCounted(false); acquire()
         }
+        if (Build.VERSION.SDK_INT >= 29) {
+            wifiLowLatency = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ClusterSaver:lowLatency").apply {
+                setReferenceCounted(false); acquire()
+            }
+        }
         sched = Executors.newScheduledThreadPool(2).also { s ->
-            s.scheduleWithFixedDelay({ runCatching { Cluster.ownAnnouncement()?.let { Discovery.send(it) } } }, 1, 3, TimeUnit.SECONDS)
+            s.scheduleWithFixedDelay({ runCatching { announceAndProbe() } }, 1, 3, TimeUnit.SECONDS)
             s.scheduleWithFixedDelay({ runCatching { Cluster.tick() } }, 5, 5, TimeUnit.SECONDS)
         }
         Thread(::listen, "discovery").apply { isDaemon = true; start() }
+        Thread(::keepRadioAwake, "radio-awake").apply { isDaemon = true; start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+
+    /** Worker: broadcast what we have. Host: ask paired and known workers directly as well. */
+    private fun announceAndProbe() {
+        Cluster.ownAnnouncement()?.let { Discovery.send(it) }
+        Cluster.probeTargets().forEach { (ip, inUse) ->
+            Discovery.sendTo("${Pairing.PROBE}|${if (inUse) 1 else 0}", InetAddress.getByName(ip))
+        }
+    }
 
     private fun listen() {
         try {
@@ -94,10 +119,36 @@ class ClusterService : Service() {
             while (!s.isClosed) {
                 val p = DatagramPacket(buf, buf.size)
                 s.receive(p)
-                Announcement.decode(String(p.data, 0, p.length))?.let { Cluster.onAnnouncement(it) }
+                val text = String(p.data, 0, p.length)
+                if (text.startsWith(Pairing.PROBE)) {
+                    if (p.address.isSiteLocalAddress) Cluster.onProbe(p.address, text.trim().endsWith("|1"))
+                } else {
+                    Announcement.decode(text)?.let { Cluster.onAnnouncement(it) }
+                }
             }
         } catch (e: Exception) {
             if (socket?.isClosed == false) Cluster.log("Discovery stopped: ${e.message}")
+        }
+    }
+
+    /**
+     * While a host holds part of the model here, send it one tiny datagram (discard port) every 20 ms.
+     * A radio that is transmitting stays out of power save, with the screen off too. About 50 bytes a second.
+     */
+    private fun keepRadioAwake() {
+        val byte = ByteArray(1)
+        runCatching {
+            DatagramSocket().use { s ->
+                while (alive) {
+                    val to = Cluster.keepAwakeTarget()
+                    if (to == null) {
+                        Thread.sleep(500)
+                    } else {
+                        runCatching { s.send(DatagramPacket(byte, 1, to, 9)) }
+                        Thread.sleep(20)
+                    }
+                }
+            }
         }
     }
 
@@ -116,11 +167,13 @@ class ClusterService : Service() {
 
     override fun onDestroy() {
         instance = null
+        alive = false
         sched?.shutdownNow()
         socket?.close()
         runCatching { wake?.release() }
         runCatching { multicast?.release() }
         runCatching { wifi?.release() }
+        runCatching { wifiLowLatency?.release() }
         super.onDestroy()
     }
 

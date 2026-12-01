@@ -4,11 +4,14 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.qcenaman.clustersaver.core.Announcement
+import com.qcenaman.clustersaver.core.Cores
 import com.qcenaman.clustersaver.core.Member
 import com.qcenaman.clustersaver.core.ModelProfile
+import com.qcenaman.clustersaver.core.Paired
 import com.qcenaman.clustersaver.core.PeerSeen
 import com.qcenaman.clustersaver.core.Planner
 import com.qcenaman.clustersaver.core.Scripts
+import java.net.InetAddress
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,12 +36,16 @@ object Cluster {
 
     private const val PEER_TIMEOUT_MS = 20_000L
     private const val MAX_RESTARTS = 3
+    private const val HOST_FRESH_MS = 15_000L
+    private const val HEALTH_EVERY_TICKS = 12 // one minute
 
     @Volatile var state = State.IDLE
         private set
     @Volatile var listener: (() -> Unit)? = null
     @Volatile var activeEndpoints: List<String> = emptyList()
         private set
+
+    /** Workers heard from, filed under their device ID (their address for v0.1 workers). */
     val peers = ConcurrentHashMap<String, Peer>()
 
     private lateinit var app: Context
@@ -54,11 +61,17 @@ object Cluster {
     @Volatile private var restarts = 0
     @Volatile private var rpcMisses = 0
     @Volatile private var restartPending = false
+    @Volatile private var paired: List<Paired> = emptyList()
+    @Volatile private var hostAddr: InetAddress? = null
+    @Volatile private var hostSeenMs = 0L
+    @Volatile private var ticks = 0
+    @Volatile private var throttled = false
 
     fun init(ctx: Context) {
         if (!::app.isInitialized) {
             app = ctx.applicationContext
             role = Prefs.config(app).role
+            paired = Prefs.paired(app)
         }
     }
 
@@ -85,6 +98,8 @@ object Cluster {
         if (::app.isInitialized) ClusterService.update(app)
     }
 
+    private fun gbps(v: Double): String = if (v > 0) String.format(Locale.US, "%.1f GB/s", v) else "speed unknown"
+
     // ---- user actions ----
 
     fun setup() {
@@ -110,6 +125,9 @@ object Cluster {
         restarts = 0
         rpcMisses = 0
         restartPending = false
+        throttled = false
+        hostAddr = null
+        ticks = 0
         activeEndpoints = emptyList()
         set(State.STARTING)
         ClusterService.start(app)
@@ -118,7 +136,8 @@ object Cluster {
                 val n = runCatching { Freezer.freeze(app, cfg) }.getOrElse { log("Freezing failed: ${it.message}"); 0 }
                 if (n > 0) log("Froze $n apps")
             }
-            log("Free memory: ${Net.freeMb(app)} of ${Net.totalMb(app)} MB")
+            if (Freezer.unrestrictBattery(app)) log("Battery set to unrestricted for ClusterSaver and Termux")
+            log("Free memory: ${Net.freeMb(app)} of ${Net.totalMb(app)} MB, memory speed ${gbps(Bench.memGbps())}")
             val host = role == Role.HOST
             val script = Scripts.startRpc(if (host) "127.0.0.1" else "0.0.0.0", cfg.rpcPort, cfg.threads)
             main.post {
@@ -139,6 +158,7 @@ object Cluster {
             main.post { TermuxRunner.run(app, "stop", Scripts.stopAll()) }
             restoreApps()
             activeEndpoints = emptyList()
+            hostAddr = null
             main.post {
                 set(State.IDLE)
                 log("Stopped")
@@ -158,6 +178,19 @@ object Cluster {
             restarts = 0
             restart("rebalance requested")
         }
+    }
+
+    /** Host: remember a worker from its QR code. It is then asked directly, without waiting for a broadcast. */
+    fun addPaired(p: Paired) {
+        paired = paired.filter { it.id != p.id } + p
+        Prefs.savePaired(app, paired)
+        log("Paired with ${p.name} (${p.ip})")
+    }
+
+    fun forgetPaired() {
+        paired = emptyList()
+        Prefs.savePaired(app, paired)
+        log("Forgot all paired workers")
     }
 
     private fun fail(msg: String) {
@@ -180,14 +213,18 @@ object Cluster {
                 if (state == State.SETTING_UP) set(State.IDLE)
             }
             "worker-rpc" -> if (state == State.STARTING) {
-                if (ok) { set(State.WORKER_RUNNING); log("Worker ready on port ${cfg.rpcPort}") }
-                else fail("rpc-server didn't start:\n$tail")
+                if (ok) {
+                    set(State.WORKER_RUNNING)
+                    log("Worker ready on port ${cfg.rpcPort}${runNote(stdout)}")
+                    noteHealth(stdout)
+                } else fail("rpc-server didn't start:\n$tail")
             }
             "worker-restart" -> log(if (ok) "rpc-server is back" else "rpc-server restart failed:\n$tail")
             "host-rpc" -> if (state == State.STARTING) {
                 val m = model
                 if (ok && m != null) {
                     set(State.PREPARING_MODEL)
+                    noteHealth(stdout)
                     log("Checking ${m.file} (downloads the first time, can take a while)…")
                     if (!TermuxRunner.run(app, "model", Scripts.prepareModel(m.url, m.file))) fail("Couldn't reach Termux")
                 } else fail("Local rpc-server didn't start:\n$tail")
@@ -200,17 +237,53 @@ object Cluster {
                     launch()
                 } else fail("Model download failed:\n$tail")
             }
-            "server" -> if (ok) log("llama-server is loading the model") else fail("llama-server didn't start:\n$tail")
+            "server" -> if (ok) {
+                val kept = Scripts.parseValue(stdout, "OVERRIDE") == "on"
+                log("llama-server is loading the model${runNote(stdout)}" +
+                    if (kept) ", output layer kept on this device"
+                    else ". This llama.cpp build can't keep the output layer here; tap Set up Termux to update it")
+            } else fail("llama-server didn't start:\n$tail")
             "server-log" -> log("Server log:\n$tail")
+            "health" -> noteHealth(stdout)
             else -> Unit
         }
     }
 
+    private fun runNote(stdout: String): String {
+        val t = Scripts.parseValue(stdout, "THREADS") ?: return ""
+        val cpus = Scripts.parseValue(stdout, "CPUS")
+        return " ($t threads" + (if (cpus.isNullOrBlank()) "" else ", cores $cpus") + ")"
+    }
+
+    /** Tells the user when Android moves llama.cpp to slow cores, and when it comes back. */
+    private fun noteHealth(stdout: String) {
+        val group = Scripts.parseValue(stdout, "CGROUP") ?: return
+        val cpus = Scripts.parseValue(stdout, "CPUS").orEmpty()
+        val now = Cores.throttled(group)
+        if (now == throttled) return
+        throttled = now
+        log(
+            if (now) "Android moved llama.cpp to its slow-core group (cores $cpus), so this device now runs slower. " +
+                "Check that battery is Unrestricted for both Termux and ClusterSaver."
+            else "llama.cpp is back on its normal cores ($cpus)"
+        )
+    }
+
     fun onAnnouncement(a: Announcement) {
         if (role != Role.HOST || a.ip == Net.localIp()) return
-        val isNew = !peers.containsKey(a.endpoint)
-        peers[a.endpoint] = Peer(a, System.currentTimeMillis())
-        if (isNew) log("Found ${a.name} (${a.endpoint})")
+        val old = peers[a.key]
+        peers[a.key] = Peer(a, System.currentTimeMillis())
+        // The same address filed under an older key (the worker was updated and now sends an ID).
+        peers.entries.removeIf { it.key != a.key && it.value.ann.endpoint == a.endpoint }
+        when {
+            old == null -> log("Found ${a.name} (${a.endpoint}, ${gbps(a.speed)})")
+            old.ann.endpoint != a.endpoint -> log("${a.name} moved from ${old.ann.endpoint} to ${a.endpoint}")
+        }
+        val p = paired.firstOrNull { it.id == a.id }
+        if (p != null && (p.ip != a.ip || p.port != a.port || p.name != a.name)) {
+            paired = paired.map { if (it.id == a.id) Paired(a.id, a.name, a.ip, a.port) else it }
+            Prefs.savePaired(app, paired)
+        }
         notifyUi()
     }
 
@@ -219,8 +292,40 @@ object Cluster {
         if (!::app.isInitialized || state != State.WORKER_RUNNING) return null
         val cfg = Prefs.config(app)
         val ip = Net.localIp() ?: return null
-        return Announcement(cfg.name, ip, cfg.rpcPort, Net.freeMb(app), cfg.sharePct,
-            Net.portOpen("127.0.0.1", cfg.rpcPort), false)
+        return Announcement(
+            cfg.name, ip, cfg.rpcPort, Net.freeMb(app), cfg.sharePct,
+            Net.portOpen("127.0.0.1", cfg.rpcPort), false, Prefs.deviceId(app), Bench.lastGbps,
+        )
+    }
+
+    /** Worker: a host asked for us directly. Answer it, and remember it while it holds part of the model here. */
+    fun onProbe(from: InetAddress, inUse: Boolean) {
+        if (role != Role.WORKER) return
+        if (inUse) {
+            hostAddr = from
+            hostSeenMs = System.currentTimeMillis()
+        } else if (hostAddr == from) hostAddr = null
+        ownAnnouncement()?.let { Discovery.sendTo(it.encode(), from) }
+    }
+
+    /**
+     * Worker: the host to keep the Wi-Fi radio awake for. Phones doze the radio between packets and take
+     * tens of milliseconds to wake it, on every token; a device that keeps sending stays awake.
+     */
+    fun keepAwakeTarget(): InetAddress? {
+        val h = hostAddr ?: return null
+        return if (state == State.WORKER_RUNNING && System.currentTimeMillis() - hostSeenMs < HOST_FRESH_MS) h else null
+    }
+
+    /** Host: addresses to ask directly (paired and known workers), and whether each is in the current run. */
+    fun probeTargets(): List<Pair<String, Boolean>> {
+        if (!::app.isInitialized || role != Role.HOST || !busy) return emptyList()
+        val local = Net.localIp()
+        val active = activeEndpoints.map { it.substringBefore(':') }.toSet()
+        return (paired.map { it.ip } + peers.values.map { it.ann.ip })
+            .distinct()
+            .filter { it != local }
+            .map { it to (it in active) }
     }
 
     // ---- host logic ----
@@ -228,27 +333,31 @@ object Cluster {
     private fun currentMembers(): List<Member> {
         val cfg = Prefs.config(app)
         val now = System.currentTimeMillis()
-        val local = Member("127.0.0.1:${cfg.rpcPort}", "${cfg.name} (host)", Net.freeMb(app), cfg.sharePct)
+        val local = Member("127.0.0.1:${cfg.rpcPort}", "${cfg.name} (host)", Net.freeMb(app), cfg.sharePct, Bench.lastGbps)
         val others = peers.values
             .filter { it.ann.ready && !it.ann.leaving && now - it.lastSeenMs < PEER_TIMEOUT_MS }
-            .map { Member(it.ann.endpoint, it.ann.name, it.ann.freeMb, it.ann.sharePct) }
-        return Planner.select(listOf(local) + others)
+            .map { Member(it.ann.endpoint, it.ann.name, it.ann.freeMb, it.ann.sharePct, it.ann.speed) }
+        return listOf(local) + others
     }
 
     private fun launch() {
         val m = model ?: return fail("No model selected")
         val cfg = Prefs.config(app)
-        val members = currentMembers()
-        if (members.isEmpty()) return fail("No device has enough free memory")
-        log("Using ${members.size} device(s): " + members.joinToString { "${it.name} ${Planner.usableMb(it)} MB" })
-        if (!Planner.fits(members, modelBytes)) {
-            log("Warning: ${Planner.totalUsableMb(members)} MB usable for ${modelBytes / 1_048_576} MB of weights – it may not fit. Trying anyway.")
+        val usable = Planner.select(currentMembers())
+        val shares = Planner.plan(usable, modelBytes, Planner.hostKeepMb(modelBytes))
+        if (shares.isEmpty()) return fail("No device has enough free memory")
+        val leftOut = usable.size - shares.size
+        log("Using ${shares.size} device(s): " +
+            shares.joinToString { "${it.member.name} ${it.mb} MB (${gbps(it.member.speed)})" } +
+            if (leftOut > 0) ". $leftOut slower device(s) not needed" else "")
+        if (!Planner.fits(usable, modelBytes)) {
+            log("Warning: ${Planner.totalUsableMb(usable)} MB usable for ${modelBytes / 1_048_576} MB of weights – it may not fit. Trying anyway.")
         }
-        activeEndpoints = members.map { it.endpoint }
+        activeEndpoints = shares.map { it.member.endpoint }
         loadingSince = System.currentTimeMillis()
         healthFails = 0
         set(State.LOADING)
-        val script = Scripts.startServer(m.file, activeEndpoints, Planner.tensorSplit(members), m.ctx, cfg.threads)
+        val script = Scripts.startServer(m.file, activeEndpoints, shares.map { it.mb }, m.ctx, cfg.threads)
         if (!TermuxRunner.run(app, "server", script)) fail("Couldn't start llama-server")
     }
 
@@ -274,27 +383,33 @@ object Cluster {
     fun tick() {
         if (!::app.isInitialized) return
         val cfg = Prefs.config(app)
+        val checkHealth = ++ticks % HEALTH_EVERY_TICKS == 0
         when (state) {
             State.WORKER_RUNNING -> {
-                if (Net.portOpen("127.0.0.1", cfg.rpcPort)) rpcMisses = 0
-                else if (++rpcMisses >= 3) {
+                if (Net.portOpen("127.0.0.1", cfg.rpcPort)) {
+                    rpcMisses = 0
+                    if (checkHealth) main.post { TermuxRunner.run(app, "health", Scripts.health()) }
+                } else if (++rpcMisses >= 3) {
                     rpcMisses = 0
                     log("rpc-server stopped – restarting it")
                     main.post { TermuxRunner.run(app, "worker-restart", Scripts.startRpc("0.0.0.0", cfg.rpcPort, cfg.threads)) }
                 }
             }
-            State.LOADING, State.SERVING -> if (!restartPending) hostWatch()
+            State.LOADING, State.SERVING -> if (!restartPending) {
+                hostWatch()
+                if (checkHealth && state == State.SERVING) main.post { TermuxRunner.run(app, "health", Scripts.health()) }
+            }
             else -> Unit
         }
     }
 
     private fun hostWatch() {
         val now = System.currentTimeMillis()
-        val seen = peers.mapValues { PeerSeen(it.value.ann.leaving, it.value.lastSeenMs) }
+        val seen = peers.values.associate { it.ann.endpoint to PeerSeen(it.ann.leaving, it.lastSeenMs) }
         val lost = Planner.lostMembers(activeEndpoints, seen, now, PEER_TIMEOUT_MS)
         if (lost.isNotEmpty()) {
-            val names = lost.joinToString { peers[it]?.ann?.name ?: it }
-            main.post { restart("$names left the cluster") }
+            val names = lost.joinToString { ep -> peers.values.firstOrNull { it.ann.endpoint == ep }?.ann?.name ?: ep }
+            main.post { restart("$names left the cluster or changed address") }
             return
         }
         val h = Net.health(Scripts.SERVER_PORT)
@@ -323,17 +438,19 @@ object Cluster {
 
     fun peersSummary(): String {
         val now = System.currentTimeMillis()
-        if (peers.isEmpty()) return "No workers found yet"
-        return peers.values.sortedBy { it.ann.name }.joinToString("\n") { p ->
-            val age = (now - p.lastSeenMs) / 1000
+        val seenIds = peers.values.map { it.ann.id }.toSet()
+        val seen = peers.values.sortedBy { it.ann.name }.map { p ->
             val status = when {
                 p.ann.leaving -> "left"
-                age * 1000 > PEER_TIMEOUT_MS -> "offline"
+                now - p.lastSeenMs > PEER_TIMEOUT_MS -> "offline"
                 !p.ann.ready -> "not ready"
                 p.ann.endpoint in activeEndpoints -> "in use"
                 else -> "ready"
             }
-            "• ${p.ann.name}  ${p.ann.ip}  ${p.ann.freeMb} MB free, share ${p.ann.sharePct}%  – $status"
+            val mark = if (paired.any { it.id == p.ann.id }) ", paired" else ""
+            "• ${p.ann.name}  ${p.ann.ip}  ${p.ann.freeMb} MB free, share ${p.ann.sharePct}%, ${gbps(p.ann.speed)}$mark  – $status"
         }
+        val waiting = paired.filter { it.id !in seenIds }.map { "• ${it.name}  ${it.ip}  – paired, not seen yet" }
+        return (seen + waiting).joinToString("\n").ifEmpty { "No workers found yet" }
     }
 }
