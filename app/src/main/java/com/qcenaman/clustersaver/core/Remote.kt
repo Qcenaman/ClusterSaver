@@ -1,0 +1,102 @@
+package com.qcenaman.clustersaver.core
+
+/** What a remote command asks for, checked before anything on the device is changed. */
+sealed interface RemoteCmd {
+    object Status : RemoteCmd
+    data class Log(val lines: Int) : RemoteCmd
+    data class Configure(
+        val host: Boolean?,
+        val name: String?,
+        val sharePct: Int?,
+        val threads: Int?,
+        val freeze: Boolean?,
+        val keep: String?,
+    ) : RemoteCmd
+    data class Pair(val worker: Paired) : RemoteCmd
+    object Forget : RemoteCmd
+    data class Profile(val profile: ModelProfile) : RemoteCmd
+    data class Select(val name: String) : RemoteCmd
+    object Start : RemoteCmd
+    object Stop : RemoteCmd
+    object Rebalance : RemoteCmd
+    object Setup : RemoteCmd
+    object KillAll : RemoteCmd
+    object Restore : RemoteCmd
+    data class Bad(val error: String) : RemoteCmd
+}
+
+/**
+ * Remote control: the same actions as the buttons, sent as a broadcast that only the shell
+ * (adb, Shizuku, MobileTokenSaver) is allowed to send.
+ */
+object Remote {
+    const val ACTION = "com.qcenaman.clustersaver.REMOTE"
+    val KEYS = listOf("cmd", "role", "name", "share", "threads", "freeze", "keep", "id", "ip", "port", "url", "ctx", "lines")
+    private val IP = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+    private fun flag(v: String): Boolean? = when (v.trim().lowercase()) {
+        "true", "1", "on", "yes" -> true
+        "false", "0", "off", "no" -> false
+        else -> null
+    }
+
+    fun parse(a: Map<String, String>): RemoteCmd {
+        return when (a["cmd"]?.trim()?.lowercase()) {
+            null, "" -> RemoteCmd.Bad("missing cmd")
+            "status" -> RemoteCmd.Status
+            "log" -> RemoteCmd.Log((a["lines"]?.toIntOrNull() ?: 30).coerceIn(1, 200))
+            "config", "role" -> configure(a)
+            "pair" -> pair(a)
+            "forget" -> RemoteCmd.Forget
+            "profile" -> profile(a)
+            "select" -> a["name"]?.trim()?.takeIf { it.isNotEmpty() }?.let { RemoteCmd.Select(it) }
+                ?: RemoteCmd.Bad("select needs name")
+            "start" -> RemoteCmd.Start
+            "stop" -> RemoteCmd.Stop
+            "rebalance" -> RemoteCmd.Rebalance
+            "setup" -> RemoteCmd.Setup
+            "killall" -> RemoteCmd.KillAll
+            "restore" -> RemoteCmd.Restore
+            else -> RemoteCmd.Bad("unknown cmd: ${a["cmd"]}")
+        }
+    }
+
+    private fun configure(a: Map<String, String>): RemoteCmd {
+        val host = when (a["role"]?.trim()?.lowercase()) {
+            null -> null
+            "host" -> true
+            "worker" -> false
+            else -> return RemoteCmd.Bad("role must be host or worker")
+        }
+        val share = a["share"]?.let { it.toIntOrNull()?.takeIf { v -> v in 1..100 } ?: return RemoteCmd.Bad("share must be 1-100") }
+        val threads = a["threads"]?.let { it.toIntOrNull()?.takeIf { v -> v in 0..64 } ?: return RemoteCmd.Bad("threads must be 0-64") }
+        val freeze = a["freeze"]?.let { flag(it) ?: return RemoteCmd.Bad("freeze must be true or false") }
+        val name = a["name"]?.let { Pairing.cleanName(it).ifEmpty { return RemoteCmd.Bad("name is empty") } }
+        val keep = a["keep"]
+        if (listOf(host, share, threads, freeze, name, keep).all { it == null }) {
+            return RemoteCmd.Bad("nothing to change")
+        }
+        return RemoteCmd.Configure(host, name, share, threads, freeze, keep)
+    }
+
+    private fun pair(a: Map<String, String>): RemoteCmd {
+        val id = a["id"]?.trim().orEmpty()
+        val ip = a["ip"]?.trim().orEmpty()
+        val port = a["port"]?.toIntOrNull() ?: 50052
+        if (!Pairing.ID.matches(id)) return RemoteCmd.Bad("pair needs the worker's id (from its status)")
+        if (!IP.matches(ip)) return RemoteCmd.Bad("pair needs the worker's ip")
+        if (port !in 1..65535) return RemoteCmd.Bad("bad port")
+        return RemoteCmd.Pair(Paired(id, Pairing.cleanName(a["name"].orEmpty()).ifEmpty { "Worker" }, ip, port))
+    }
+
+    private fun profile(a: Map<String, String>): RemoteCmd {
+        val name = a["name"]?.trim().orEmpty()
+        val url = a["url"]?.trim().orEmpty()
+        val ctx = a["ctx"]?.toIntOrNull() ?: 4096
+        if (name.isEmpty()) return RemoteCmd.Bad("profile needs name")
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return RemoteCmd.Bad("profile needs a model url")
+        if (!Scripts.isValidModelFile(Scripts.fileFromUrl(url))) return RemoteCmd.Bad("the url must end in .gguf")
+        if (ctx !in 512..1_048_576) return RemoteCmd.Bad("bad ctx")
+        return RemoteCmd.Profile(ModelProfile(name, url, ctx))
+    }
+}

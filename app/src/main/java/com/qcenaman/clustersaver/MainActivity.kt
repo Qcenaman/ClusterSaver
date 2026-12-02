@@ -68,7 +68,7 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         loadConfig()
         runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 2)
         }
     }
@@ -76,12 +76,15 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Cluster.listener = { refresh() }
+        Cluster.configListener = { loadConfig(); refresh() }
+        loadConfig()
         refresh()
     }
 
     override fun onPause() {
         saveConfig()
         Cluster.listener = null
+        Cluster.configListener = null
         super.onPause()
     }
 

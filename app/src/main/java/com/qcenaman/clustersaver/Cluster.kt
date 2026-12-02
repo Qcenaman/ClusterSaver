@@ -45,6 +45,8 @@ object Cluster {
     @Volatile var state = State.IDLE
         private set
     @Volatile var listener: (() -> Unit)? = null
+    /** Told when a remote command changed the saved settings, so an open screen shows them. */
+    @Volatile var configListener: (() -> Unit)? = null
     @Volatile var activeEndpoints: List<String> = emptyList()
         private set
 
@@ -102,6 +104,10 @@ object Cluster {
 
     private fun notifyUi() {
         main.post { listener?.invoke() }
+    }
+
+    fun configChanged() {
+        main.post { configListener?.invoke() }
     }
 
     private fun set(s: State) {

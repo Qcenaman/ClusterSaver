@@ -1,0 +1,139 @@
+package com.qcenaman.clustersaver
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.qcenaman.clustersaver.core.Remote
+import com.qcenaman.clustersaver.core.RemoteCmd
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Remote control for adb / MobileTokenSaver. The manifest only lets holders of DUMP (the shell) send to it:
+ *   am broadcast -n com.qcenaman.clustersaver/.RemoteReceiver -a com.qcenaman.clustersaver.REMOTE --es cmd status
+ * The answer is JSON in the broadcast's result data.
+ */
+class RemoteReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Remote.ACTION) return
+        val app = ctx.applicationContext
+        Cluster.init(app)
+        val args = HashMap<String, String>()
+        Remote.KEYS.forEach { k -> intent.getStringExtra(k)?.let { args[k] = it } }
+        val out = runCatching { handle(app, Remote.parse(args)) }
+            .getOrElse { fail("${it.javaClass.simpleName}: ${it.message}") }
+        resultCode = if (out.optBoolean("ok")) 1 else 0
+        resultData = out.toString()
+    }
+
+    private fun ok(msg: String): JSONObject = JSONObject().put("ok", true).put("msg", msg)
+    private fun fail(msg: String): JSONObject = JSONObject().put("ok", false).put("error", msg)
+
+    private fun handle(app: Context, cmd: RemoteCmd): JSONObject = when (cmd) {
+        is RemoteCmd.Bad -> fail(cmd.error)
+        RemoteCmd.Status -> status(app)
+        is RemoteCmd.Log -> ok(Cluster.logText().lines().takeLast(cmd.lines).joinToString("\n"))
+        is RemoteCmd.Configure -> configure(app, cmd)
+        is RemoteCmd.Pair -> { Cluster.addPaired(cmd.worker); ok("paired with ${cmd.worker.name}") }
+        RemoteCmd.Forget -> { Cluster.forgetPaired(); ok("forgot paired workers") }
+        is RemoteCmd.Profile -> {
+            val list = Prefs.profiles(app)
+            val i = list.indexOfFirst { it.name == cmd.profile.name }
+            if (i >= 0) list[i] = cmd.profile else list.add(cmd.profile)
+            Prefs.saveProfiles(app, list)
+            Prefs.setSelectedProfile(app, if (i >= 0) i else list.size - 1)
+            Cluster.configChanged()
+            ok("model profile set: ${cmd.profile.name}")
+        }
+        is RemoteCmd.Select -> {
+            val i = Prefs.profiles(app).indexOfFirst { it.name.equals(cmd.name, ignoreCase = true) }
+            if (i < 0) fail("no model profile called ${cmd.name}") else {
+                Prefs.setSelectedProfile(app, i)
+                Cluster.configChanged()
+                ok("model profile selected")
+            }
+        }
+        RemoteCmd.Start -> start(app)
+        RemoteCmd.Stop -> { Cluster.stop(); ok("stopping") }
+        RemoteCmd.Rebalance -> { Cluster.rebalance(); ok("rebalance requested") }
+        RemoteCmd.Setup -> if (Cluster.busy) fail("stop the cluster first") else { Cluster.setup(); ok("setup requested") }
+        RemoteCmd.KillAll -> when {
+            KillAll.active -> ok("Kill all is already on")
+            !ShizukuShell.granted() -> fail("Kill all needs Shizuku running and allowed")
+            else -> { KillAll.start(app); ok("Kill all requested") }
+        }
+        RemoteCmd.Restore -> {
+            KillAll.stop(app)
+            Thread { Cluster.restoreApps() }.start()
+            ok("restored")
+        }
+    }
+
+    private fun configure(app: Context, c: RemoteCmd.Configure): JSONObject {
+        val old = Prefs.config(app)
+        val role = when (c.host) { null -> old.role; true -> Role.HOST; false -> Role.WORKER }
+        if (role != old.role && Cluster.busy) return fail("stop the cluster before changing the role")
+        Prefs.saveConfig(app, old.copy(
+            name = c.name ?: old.name,
+            role = role,
+            sharePct = c.sharePct ?: old.sharePct,
+            threads = c.threads ?: old.threads,
+            keep = c.keep ?: old.keep,
+            freeze = c.freeze ?: old.freeze,
+        ))
+        Cluster.configChanged()
+        Cluster.log("Remote: this device is now a ${role.name.lowercase()}")
+        return ok("saved").put("role", role.name.lowercase())
+    }
+
+    private fun start(app: Context): JSONObject {
+        if (Cluster.busy) return ok("already running").put("state", Cluster.state.name)
+        val cfg = Prefs.config(app)
+        val profiles = Prefs.profiles(app)
+        val profile = profiles.getOrNull(Prefs.selectedProfile(app).coerceIn(0, maxOf(0, profiles.size - 1)))
+        if (cfg.role == Role.HOST && profile == null) return fail("the host has no model profile")
+        if (!TermuxRunner.installed(app) || !TermuxRunner.permitted(app)) return fail("Termux is missing or not allowed for ClusterSaver")
+        return try {
+            Cluster.start(profile)
+            ok("starting as ${cfg.role.name.lowercase()}")
+        } catch (e: IllegalStateException) {
+            // Android refused a background start: open the app once (am start) and send start again.
+            Cluster.stop()
+            fail("Android blocked the background start; open the app first, then start again (${e.message})")
+        }
+    }
+
+    private fun status(app: Context): JSONObject {
+        val cfg = Prefs.config(app)
+        val profiles = Prefs.profiles(app)
+        val paired = JSONArray()
+        Prefs.paired(app).forEach { paired.put(JSONObject().put("id", it.id).put("name", it.name).put("ip", it.ip).put("port", it.port)) }
+        return JSONObject()
+            .put("ok", true)
+            .put("version", runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull() ?: "")
+            .put("id", Prefs.deviceId(app))
+            .put("name", cfg.name)
+            .put("role", cfg.role.name.lowercase())
+            .put("state", Cluster.state.name)
+            .put("busy", Cluster.busy)
+            .put("ip", Net.localIp() ?: "")
+            .put("rpcPort", cfg.rpcPort)
+            .put("share", cfg.sharePct)
+            .put("threads", cfg.threads)
+            .put("freeze", cfg.freeze)
+            .put("killAll", KillAll.active)
+            .put("killAllStatus", KillAll.status())
+            .put("shizuku", runCatching { ShizukuShell.granted() }.getOrDefault(false))
+            .put("termux", TermuxRunner.installed(app) && TermuxRunner.permitted(app))
+            .put("setupDone", Prefs.setupDone(app))
+            .put("freeMb", Net.freeMb(app))
+            .put("totalMb", Net.totalMb(app))
+            .put("heldMb", Cluster.heldMb)
+            .put("profile", profiles.getOrNull(Prefs.selectedProfile(app))?.name ?: "")
+            .put("profiles", JSONArray(profiles.map { it.name }))
+            .put("serverUrl", Cluster.serverUrl())
+            .put("workers", Cluster.peersSummary())
+            .put("split", Cluster.splitText)
+            .put("paired", paired)
+    }
+}
