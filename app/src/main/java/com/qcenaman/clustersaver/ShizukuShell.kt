@@ -38,6 +38,12 @@ object ShizukuShell {
 object Freezer {
     fun userId(): Int = android.os.Process.myUserHandle().hashCode()
 
+    /** Stops the phone from freezing Termux and this app while there is work to do. Safe to call often. */
+    fun keepRunning(ctx: Context) {
+        if (!ShizukuShell.granted()) return
+        runCatching { ShizukuShell.exec(FreezePlan.keepRunningScript(listOf(TermuxRunner.PACKAGE, ctx.packageName))) }
+    }
+
     fun freeze(ctx: Context, cfg: DeviceConfig): Int {
         if (!ShizukuShell.granted()) {
             Cluster.log("Shizuku not ready – apps were not frozen")

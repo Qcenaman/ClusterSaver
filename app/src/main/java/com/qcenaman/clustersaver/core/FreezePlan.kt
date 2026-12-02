@@ -33,6 +33,15 @@ object FreezePlan {
     fun candidates(installed: List<String>, keep: Set<String>): List<String> =
         installed.filter { it !in ALWAYS_KEEP && it !in keep && isValidPackage(it) }.sorted()
 
+    /**
+     * Some phones (Red Magic) freeze background apps while the screen is off, foreground service or not,
+     * which stops Termux in the middle of a build or a running model. This keeps the given apps unfrozen
+     * for as long as their process lives. Older Android has no such command and just prints an error.
+     */
+    fun keepRunningScript(packages: List<String>): String =
+        packages.filter { isValidPackage(it) }
+            .joinToString("\n") { "am unfreeze --sticky $it > /dev/null 2>&1" }
+
     fun freezeScript(packages: List<String>, userId: Int): String =
         packages.filter { isValidPackage(it) }
             .joinToString("\n") { "am force-stop $it; pm suspend --user $userId $it > /dev/null 2>&1" } +

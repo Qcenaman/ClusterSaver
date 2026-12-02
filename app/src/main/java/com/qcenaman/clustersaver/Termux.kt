@@ -43,6 +43,9 @@ object TermuxRunner {
             .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi)
         return try {
             ctx.startForegroundService(intent)
+            // A frozen Termux would never run the command: unfreeze it once its process is there.
+            val app = ctx.applicationContext
+            Thread { Thread.sleep(1500); Freezer.keepRunning(app) }.start()
             true
         } catch (e: Exception) {
             Cluster.log("Couldn't reach Termux: ${e.message}. In Termux run: $ENABLE_LINE")

@@ -20,6 +20,15 @@ class FreezePlanTest {
     }
 
     @Test
+    fun keepRunningOnlyTakesRealPackageNames() {
+        val s = FreezePlan.keepRunningScript(listOf("com.termux", "bad; rm -rf /", "com.qcenaman.clustersaver"))
+        org.junit.Assert.assertEquals(
+            "am unfreeze --sticky com.termux > /dev/null 2>&1\nam unfreeze --sticky com.qcenaman.clustersaver > /dev/null 2>&1",
+            s,
+        )
+    }
+
+    @Test
     fun scriptsSuspendAndRestore() {
         val f = FreezePlan.freezeScript(listOf("com.spotify.music", "evil;reboot"), 0)
         assertTrue(f.contains("pm suspend --user 0 com.spotify.music"))
