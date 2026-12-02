@@ -62,6 +62,13 @@ class RemoteReceiver : BroadcastReceiver() {
             !ShizukuShell.granted() -> fail("Kill all needs Shizuku running and allowed")
             else -> { KillAll.start(app); ok("Kill all requested") }
         }
+        RemoteCmd.Bench -> if (Cluster.busy) fail("stop the cluster before measuring") else JSONObject()
+            .put("ok", true)
+            .put("memGbps", Math.round(Bench.fresh() * 10) / 10.0)
+            .put("fastCores", Bench.fastCores())
+            .put("cores", Bench.allowedCpus().size)
+            .put("freeMb", Net.freeMb(app))
+            .put("totalMb", Net.totalMb(app))
         RemoteCmd.Restore -> {
             KillAll.stop(app)
             Thread { Cluster.restoreApps() }.start()

@@ -38,6 +38,13 @@ object Bench {
         return cached
     }
 
+    /** Measures again (best of [runs]) instead of using the value kept from the app's start. */
+    fun fresh(runs: Int = 3): Double {
+        val best = (1..runs).maxOf { runCatching { measure() }.getOrDefault(0.0) }
+        if (best > 0) cached = best
+        return best
+    }
+
     private fun measure(): Double {
         val n = fastCores()
         val per = (64 shl 20) / 8 / n // 64 MB in total

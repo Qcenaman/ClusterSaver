@@ -22,6 +22,7 @@ sealed interface RemoteCmd {
     object Setup : RemoteCmd
     object KillAll : RemoteCmd
     object Restore : RemoteCmd
+    object Bench : RemoteCmd
     data class Bad(val error: String) : RemoteCmd
 }
 
@@ -57,6 +58,7 @@ object Remote {
             "setup" -> RemoteCmd.Setup
             "killall" -> RemoteCmd.KillAll
             "restore" -> RemoteCmd.Restore
+            "bench" -> RemoteCmd.Bench
             else -> RemoteCmd.Bad("unknown cmd: ${a["cmd"]}")
         }
     }
