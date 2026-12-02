@@ -27,6 +27,13 @@ class ScriptsTest {
         assertFalse(Scripts.startServer("m.gguf", endpoints, listOf(1, 1), 4096, 4, keepOutputOnHost = false).contains("--override-tensor"))
     }
 
+    @Test
+    fun setupBuildsTheRpcServerUnderItsNewOrOldName() {
+        val s = Scripts.setup()
+        org.junit.Assert.assertTrue(s.contains("--target ggml-rpc-server || "))
+        org.junit.Assert.assertTrue(s.contains("ln -sf ggml-rpc-server build/bin/rpc-server"))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsUnsafeFileName() {
         Scripts.prepareModel("https://x/y.gguf", "a b;rm -rf.gguf")

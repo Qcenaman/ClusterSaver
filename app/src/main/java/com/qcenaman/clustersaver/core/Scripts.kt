@@ -73,7 +73,10 @@ object Scripts {
         else git clone --depth 1 https://github.com/ggml-org/llama.cpp; fi
         cd llama.cpp
         cmake -B build -DGGML_RPC=ON -DLLAMA_CURL=OFF -DCMAKE_BUILD_TYPE=Release
-        cmake --build build --config Release -j"${'$'}(nproc)" --target rpc-server llama-server
+        cmake --build build --config Release -j"${'$'}(nproc)" --target llama-server
+        # llama.cpp renamed rpc-server to ggml-rpc-server; build whichever this checkout has and keep the old name working.
+        cmake --build build --config Release -j"${'$'}(nproc)" --target ggml-rpc-server || cmake --build build --config Release -j"${'$'}(nproc)" --target rpc-server
+        test -x build/bin/rpc-server || ln -sf ggml-rpc-server build/bin/rpc-server
         test -x build/bin/rpc-server && test -x build/bin/llama-server
         echo SETUP_OK
         """.trimIndent()
