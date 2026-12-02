@@ -25,7 +25,7 @@
         android:icon="@android:drawable/ic_menu_share"
         android:label="ClusterSaver"
         android:largeHeap="true"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar"
+        android:theme="@android:style/Theme.Material"
         android:usesCleartextTraffic="true">
 
         <activity
