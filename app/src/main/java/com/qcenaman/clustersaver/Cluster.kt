@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.qcenaman.clustersaver.core.Announcement
+import com.qcenaman.clustersaver.core.BenchCard
+import com.qcenaman.clustersaver.core.HostPick
 import com.qcenaman.clustersaver.core.Cores
 import com.qcenaman.clustersaver.core.Held
 import com.qcenaman.clustersaver.core.Member
@@ -151,6 +153,8 @@ object Cluster {
         activeEndpoints = emptyList()
         set(State.STARTING)
         ClusterService.start(app)
+        // Picked as host: check, while the workers are listening, whether one of them would host better.
+        if (role == Role.HOST) compare()
         io.execute {
             if (cfg.freeze) {
                 val n = runCatching { Freezer.freeze(app, cfg) }.getOrElse { log("Freezing failed: ${it.message}"); 0 }
@@ -211,6 +215,93 @@ object Cluster {
         paired = emptyList()
         Prefs.savePaired(app, paired)
         log("Forgot all paired workers")
+    }
+
+    // ---- best host ----
+
+    private const val COMPARE_MS = 45_000L
+    private val benchCards = ConcurrentHashMap<String, BenchCard>()
+    @Volatile private var comparingUntil = 0L
+    @Volatile private var hostAdvice = ""
+    @Volatile private var betterHostNotice: String? = null
+
+    val comparing: Boolean get() = System.currentTimeMillis() < comparingUntil
+
+    private fun ownCard(fresh: Boolean): BenchCard? {
+        val ip = Net.localIp() ?: return null
+        val cfg = Prefs.config(app)
+        val speed = if (fresh && state != State.LOADING && state != State.SERVING) Bench.fresh() else Bench.memGbps()
+        return BenchCard(Prefs.deviceId(app), cfg.name, ip, Net.freeMb(app), Net.totalMb(app), speed, Bench.fastCores())
+    }
+
+    /**
+     * Measures this device, asks every ClusterSaver device that is listening (started, or comparing too)
+     * for its numbers, and ranks them all for hosting.
+     */
+    fun compare() {
+        if (comparing) return
+        ClusterService.start(app)
+        benchCards.clear()
+        hostAdvice = ""
+        betterHostNotice = null
+        comparingUntil = System.currentTimeMillis() + COMPARE_MS
+        log("Comparing devices for ${COMPARE_MS / 1000} s to find the best host…")
+        Thread {
+            val own = ownCard(true)
+            if (own == null) log("No Wi-Fi address: only devices on the same Wi-Fi can be compared")
+            else benchCards[own.id] = own
+            while (comparing) {
+                Discovery.sendText(HostPick.REQUEST)
+                own?.let { Discovery.sendText(it.encode()) }
+                notifyUi()
+                Thread.sleep(3000)
+            }
+            main.post { finishCompare() }
+        }.start()
+    }
+
+    private fun finishCompare() {
+        comparingUntil = 0
+        val ownId = Prefs.deviceId(app)
+        hostAdvice = HostPick.advice(benchCards.values, ownId)
+        log("Best host check: $hostAdvice")
+        val better = HostPick.better(benchCards.values, ownId)
+        if (better != null && Prefs.config(app).role == Role.HOST) {
+            betterHostNotice = "${better.name} looks better for hosting than this device:\n\n" +
+                HostPick.table(benchCards.values, ownId) + "\n\nYou can keep this device as host; this is only a hint."
+        }
+        if (state == State.IDLE && !KillAll.active) ClusterService.stop(app) else ClusterService.update(app)
+        notifyUi()
+    }
+
+    /** Another device is comparing: send it this device's numbers. */
+    fun onBenchRequest(from: InetAddress) {
+        if (!::app.isInitialized) return
+        Thread { ownCard(false)?.let { Discovery.sendTo(it.encode(), from) } }.start()
+    }
+
+    /** The first card per device counts, so memory given to a loading model doesn't lower a worker's rank. */
+    fun onBenchCard(c: BenchCard) {
+        if (comparing && benchCards.putIfAbsent(c.id, c) == null) notifyUi()
+    }
+
+    fun compareText(): String {
+        if (!::app.isInitialized) return ""
+        val table = HostPick.table(benchCards.values, Prefs.deviceId(app))
+        return when {
+            comparing -> "Comparing…\n$table"
+            table.isEmpty() -> ""
+            else -> "$table\n$hostAdvice"
+        }
+    }
+
+    fun hostAdviceText(): String = hostAdvice
+
+    /** Shown once on screen when a host was picked and another device would do better. */
+    fun takeBetterHostNotice(): String? {
+        val n = betterHostNotice
+        betterHostNotice = null
+        return n
     }
 
     private fun fail(msg: String) {

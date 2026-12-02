@@ -35,6 +35,7 @@ class RemoteTest {
         assertEquals(RemoteCmd.KillAll, Remote.parse(mapOf("cmd" to "killall")))
         assertEquals(RemoteCmd.Restore, Remote.parse(mapOf("cmd" to "RESTORE")))
         assertEquals(RemoteCmd.Bench, Remote.parse(mapOf("cmd" to "bench")))
+        assertEquals(RemoteCmd.Compare, Remote.parse(mapOf("cmd" to "besthost")))
         assertEquals(RemoteCmd.Log(200), Remote.parse(mapOf("cmd" to "log", "lines" to "999")))
         val p = Remote.parse(mapOf("cmd" to "profile", "name" to "Coder", "url" to "https://a.b/m.gguf", "ctx" to "65536"))
         assertEquals(RemoteCmd.Profile(ModelProfile("Coder", "https://a.b/m.gguf", 65536)), p)

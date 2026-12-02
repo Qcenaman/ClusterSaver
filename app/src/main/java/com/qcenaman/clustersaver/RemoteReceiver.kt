@@ -69,6 +69,10 @@ class RemoteReceiver : BroadcastReceiver() {
             .put("cores", Bench.allowedCpus().size)
             .put("freeMb", Net.freeMb(app))
             .put("totalMb", Net.totalMb(app))
+        RemoteCmd.Compare -> {
+            Cluster.compare()
+            ok("comparing for 45 s; read the result with status (ranking, hostAdvice)")
+        }
         RemoteCmd.Restore -> {
             KillAll.stop(app)
             Thread { Cluster.restoreApps() }.start()
@@ -90,6 +94,8 @@ class RemoteReceiver : BroadcastReceiver() {
         ))
         Cluster.configChanged()
         Cluster.log("Remote: this device is now a ${role.name.lowercase()}")
+        // Picked as host: check whether another device would host better (the answer shows in status).
+        if (c.host == true && !Cluster.busy) runCatching { Cluster.compare() }
         return ok("saved").put("role", role.name.lowercase())
     }
 
@@ -141,6 +147,9 @@ class RemoteReceiver : BroadcastReceiver() {
             .put("serverUrl", Cluster.serverUrl())
             .put("workers", Cluster.peersSummary())
             .put("split", Cluster.splitText)
+            .put("comparing", Cluster.comparing)
+            .put("ranking", Cluster.compareText())
+            .put("hostAdvice", Cluster.hostAdviceText())
             .put("paired", paired)
     }
 }

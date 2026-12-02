@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import com.qcenaman.clustersaver.core.Announcement
+import com.qcenaman.clustersaver.core.HostPick
 import com.qcenaman.clustersaver.core.Pairing
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -25,6 +26,19 @@ import java.util.concurrent.TimeUnit
 object Discovery {
     fun send(a: Announcement) {
         val data = a.encode().toByteArray()
+        runCatching {
+            DatagramSocket().use { s ->
+                s.broadcast = true
+                Net.broadcastTargets().forEach { addr ->
+                    runCatching { s.send(DatagramPacket(data, data.size, addr, Net.DISCOVERY_PORT)) }
+                }
+            }
+        }
+    }
+
+    /** Any short text to every device on the Wi-Fi. */
+    fun sendText(text: String) {
+        val data = text.toByteArray()
         runCatching {
             DatagramSocket().use { s ->
                 s.broadcast = true
@@ -95,6 +109,9 @@ class ClusterService : Service() {
             s.scheduleWithFixedDelay({ runCatching { KillAll.round(this) } }, 10, 10, TimeUnit.SECONDS)
         }
         Thread(::listen, "discovery").apply { isDaemon = true; start() }
+        // Phones that freeze apps with the screen off (Red Magic) would stop this service from hearing anyone.
+        val app = applicationContext
+        Thread { Freezer.keepRunning(app) }.apply { isDaemon = true; start() }
         Thread(::keepRadioAwake, "radio-awake").apply { isDaemon = true; start() }
     }
 
@@ -121,14 +138,19 @@ class ClusterService : Service() {
                 val p = DatagramPacket(buf, buf.size)
                 s.receive(p)
                 val text = String(p.data, 0, p.length)
-                if (text.startsWith(Pairing.PROBE)) {
+                if (text.startsWith(HostPick.REQUEST)) {
+                    if (p.address.isSiteLocalAddress) Cluster.onBenchRequest(p.address)
+                } else if (text.startsWith(HostPick.PREFIX)) {
+                    HostPick.decode(text)?.let { Cluster.onBenchCard(it) }
+                } else if (text.startsWith(Pairing.PROBE)) {
                     if (p.address.isSiteLocalAddress) Cluster.onProbe(p.address, text.trim().endsWith("|1"))
                 } else {
                     Announcement.decode(text)?.let { Cluster.onAnnouncement(it) }
                 }
             }
         } catch (e: Exception) {
-            if (socket?.isClosed == false) Cluster.log("Discovery stopped: ${e.message}")
+            // Also when the port could not be opened at all (socket still null): that must not stay silent.
+            if (socket?.isClosed != true) Cluster.log("Discovery stopped: ${e.message}")
         }
     }
 

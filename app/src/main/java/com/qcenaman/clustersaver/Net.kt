@@ -11,7 +11,11 @@ import java.net.Socket
 import java.net.URL
 
 object Net {
-    const val DISCOVERY_PORT = 50050
+    /**
+     * Below 40000 on purpose: Qualcomm phones (Red Magic) reserve scattered ports between 40000 and 51000
+     * for the modem, the old 50050 among them, and nothing sent to such a port ever reaches an app.
+     */
+    const val DISCOVERY_PORT = 38050
 
     private fun wifiAddresses() = runCatching {
         NetworkInterface.getNetworkInterfaces().toList()

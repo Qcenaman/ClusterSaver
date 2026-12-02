@@ -44,6 +44,8 @@ class MainActivity : Activity() {
     private lateinit var logTv: TextView
     private lateinit var killTv: TextView
     private lateinit var splitTv: TextView
+    private lateinit var compareTv: TextView
+    private var loadingConfig = false
     private lateinit var nameEt: EditText
     private lateinit var shareEt: EditText
     private lateinit var threadsEt: EditText
@@ -156,7 +158,14 @@ class MainActivity : Activity() {
         workerRb = RadioButton(this).apply { text = "Worker"; id = View.generateViewId() }
         hostRb = RadioButton(this).apply { text = "Host"; id = View.generateViewId() }
         roleGroup.addView(workerRb); roleGroup.addView(hostRb)
-        roleGroup.setOnCheckedChangeListener { _, _ -> hostBox.visibility = if (hostRb.isChecked) View.VISIBLE else View.GONE }
+        roleGroup.setOnCheckedChangeListener { _, _ ->
+            hostBox.visibility = if (hostRb.isChecked) View.VISIBLE else View.GONE
+            // Picked as host by hand: check whether another device would do the job better.
+            if (!loadingConfig && hostRb.isChecked && !Cluster.busy) {
+                saveConfig()
+                runCatching { Cluster.compare() }
+            }
+        }
         root.addView(label("Role")); root.addView(roleGroup)
         root.addView(label("Share of free memory to give (%)"))
         shareEt = edit(InputType.TYPE_CLASS_NUMBER); root.addView(shareEt)
@@ -188,6 +197,12 @@ class MainActivity : Activity() {
         hostBox.addView(button("Forget paired workers") { Cluster.forgetPaired(); refresh() })
         root.addView(hostBox)
 
+        root.addView(header("Best host"))
+        root.addView(label("Measures this device and every other device where ClusterSaver is started or running this same test, then ranks them (memory speed x free memory). Takes 45 seconds. It also runs by itself when you pick Host."))
+        root.addView(button("Find best host") { runCatching { Cluster.compare() }; refresh() })
+        compareTv = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true) }
+        root.addView(compareTv)
+
         root.addView(header("Run"))
         startBtn = button("Start") {
             saveConfig()
@@ -212,6 +227,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadConfig() {
+        loadingConfig = true
         val c = Prefs.config(this)
         nameEt.setText(c.name)
         shareEt.setText(c.sharePct.toString())
@@ -222,6 +238,7 @@ class MainActivity : Activity() {
         hostBox.visibility = if (c.role == Role.HOST) View.VISIBLE else View.GONE
         profiles = Prefs.profiles(this)
         bindProfiles(Prefs.selectedProfile(this))
+        loadingConfig = false
     }
 
     private fun bindProfiles(select: Int) {
@@ -372,6 +389,14 @@ class MainActivity : Activity() {
         peersTv.text = Cluster.peersSummary()
         killTv.text = KillAll.status()
         splitTv.text = Cluster.splitText.ifEmpty { "Shown here once a model is loading" }
+        compareTv.text = Cluster.compareText()
+        Cluster.takeBetterHostNotice()?.let { notice ->
+            android.app.AlertDialog.Builder(this)
+                .setTitle("A better host is available")
+                .setMessage(notice)
+                .setPositiveButton("OK", null)
+                .show()
+        }
         logTv.text = Cluster.logText()
     }
 }
