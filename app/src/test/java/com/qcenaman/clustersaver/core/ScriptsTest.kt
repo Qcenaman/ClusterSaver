@@ -85,6 +85,7 @@ class ScriptsTest {
         assertTrue(s.contains("-m '$model'"))
         assertTrue(s.contains("-ot '^(output|token_embd)\\.weight\$=CPU'"))
         assertTrue(s.contains("--fit off"))
+        assertTrue("one chat gets the whole context", s.contains(" -np 1 -c 4096 "))
         assertFalse(Scripts.startServer(model, endpoints, listOf(1, 1), 4096, 4, keepOutputOnHost = false).contains(" -ot "))
     }
 

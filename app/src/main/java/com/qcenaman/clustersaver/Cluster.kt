@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import com.qcenaman.clustersaver.core.Announcement
 import com.qcenaman.clustersaver.core.BenchCard
+import com.qcenaman.clustersaver.core.ChatApi
 import com.qcenaman.clustersaver.core.HostPick
 import com.qcenaman.clustersaver.core.Cores
 import com.qcenaman.clustersaver.core.Held
@@ -595,6 +596,30 @@ object Cluster {
     }
 
     fun serverUrl(): String = "http://${Net.localIp() ?: "this-device"}:${Scripts.SERVER_PORT}"
+
+    /** Where the Chat tab reaches the model: this device when it is the host, else the host using this worker. */
+    fun chatServerUrl(): String? {
+        if (!::app.isInitialized) return null
+        if (role == Role.HOST) return "http://127.0.0.1:${Scripts.SERVER_PORT}"
+        val h = hostAddr ?: return null
+        return "http://${h.hostAddress}:${Scripts.SERVER_PORT}"
+    }
+
+    /** Host: the context size the model now loading or running was started with. */
+    fun runningCtx(): Int? =
+        if (role == Role.HOST && (state == State.LOADING || state == State.SERVING)) model?.ctx else null
+
+    /** Host: load the running model again with a new context size. */
+    fun setContext(ctx: Int) {
+        val m = model ?: return
+        if (role != Role.HOST) return
+        val c = ChatApi.clampCtx(ctx)
+        model = m.copy(ctx = c)
+        if (state == State.LOADING || state == State.SERVING || state == State.FAILED) {
+            restarts = 0
+            restart("context size set to ${ChatApi.ctxLabel(c)}")
+        }
+    }
 
     fun peersSummary(): String {
         val now = System.currentTimeMillis()

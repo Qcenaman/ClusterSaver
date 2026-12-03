@@ -2,6 +2,7 @@ package com.qcenaman.clustersaver
 
 import android.content.Context
 import android.os.Build
+import com.qcenaman.clustersaver.core.ChatApi
 import com.qcenaman.clustersaver.core.FreezePlan
 import com.qcenaman.clustersaver.core.ModelProfile
 import com.qcenaman.clustersaver.core.Paired
@@ -85,7 +86,7 @@ object Prefs {
             val a = JSONArray(raw)
             MutableList(a.length()) { i ->
                 val o = a.getJSONObject(i)
-                ModelProfile(o.getString("name"), o.getString("url"), o.optInt("ctx", 4096))
+                ModelProfile(o.getString("name"), o.getString("url"), ChatApi.clampCtx(o.optInt("ctx", ChatApi.CTX_MIN)))
             }
         }.getOrElse { ModelProfile.DEFAULTS.toMutableList() }
     }
@@ -98,6 +99,14 @@ object Prefs {
 
     fun selectedProfile(ctx: Context): Int = sp(ctx).getInt("selectedProfile", 0)
     fun setSelectedProfile(ctx: Context, i: Int) = sp(ctx).edit().putInt("selectedProfile", i).apply()
+
+    /** Chat: the model server's address typed by hand; empty = found by itself. */
+    fun chatUrl(ctx: Context): String = sp(ctx).getString("chatUrl", "") ?: ""
+    fun setChatUrl(ctx: Context, v: String) = sp(ctx).edit().putString("chatUrl", v).apply()
+
+    /** Whether the Chat tab was the one open last. */
+    fun chatTab(ctx: Context): Boolean = sp(ctx).getBoolean("chatTab", false)
+    fun setChatTab(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("chatTab", v).apply()
 
     fun frozen(ctx: Context): Set<String> = sp(ctx).getStringSet("frozen", emptySet())!!.toSet()
     fun setFrozen(ctx: Context, s: Set<String>) = sp(ctx).edit().putStringSet("frozen", s).commit()

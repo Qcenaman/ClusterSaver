@@ -16,6 +16,7 @@ sealed interface RemoteCmd {
     object Forget : RemoteCmd
     data class Profile(val profile: ModelProfile) : RemoteCmd
     data class Select(val name: String) : RemoteCmd
+    data class Context(val ctx: Int) : RemoteCmd
     object Start : RemoteCmd
     object Stop : RemoteCmd
     object Rebalance : RemoteCmd
@@ -35,6 +36,7 @@ object Remote {
     const val ACTION = "com.qcenaman.clustersaver.REMOTE"
     val KEYS = listOf("cmd", "role", "name", "share", "threads", "freeze", "keep", "id", "ip", "port", "url", "ctx", "lines")
     private val IP = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+    private const val CTX_RANGE = "ctx must be ${ChatApi.CTX_MIN}-${ChatApi.CTX_MAX} (8k-128k)"
 
     private fun flag(v: String): Boolean? = when (v.trim().lowercase()) {
         "true", "1", "on", "yes" -> true
@@ -51,6 +53,8 @@ object Remote {
             "pair" -> pair(a)
             "forget" -> RemoteCmd.Forget
             "profile" -> profile(a)
+            "ctx", "context" -> a["ctx"]?.trim()?.toIntOrNull()?.takeIf { it in ChatApi.CTX_MIN..ChatApi.CTX_MAX }
+                ?.let { RemoteCmd.Context(it) } ?: RemoteCmd.Bad(CTX_RANGE)
             "select" -> a["name"]?.trim()?.takeIf { it.isNotEmpty() }?.let { RemoteCmd.Select(it) }
                 ?: RemoteCmd.Bad("select needs name")
             "start" -> RemoteCmd.Start
@@ -96,11 +100,11 @@ object Remote {
     private fun profile(a: Map<String, String>): RemoteCmd {
         val name = a["name"]?.trim().orEmpty()
         val url = a["url"]?.trim().orEmpty()
-        val ctx = a["ctx"]?.toIntOrNull() ?: 4096
+        val ctx = a["ctx"]?.toIntOrNull() ?: ChatApi.CTX_MIN
         if (name.isEmpty()) return RemoteCmd.Bad("profile needs name")
         if (!url.startsWith("https://") && !url.startsWith("http://")) return RemoteCmd.Bad("profile needs a model url")
         if (!Scripts.isValidModelFile(Scripts.fileFromUrl(url))) return RemoteCmd.Bad("the url must end in .gguf")
-        if (ctx !in 512..1_048_576) return RemoteCmd.Bad("bad ctx")
+        if (ctx !in ChatApi.CTX_MIN..ChatApi.CTX_MAX) return RemoteCmd.Bad(CTX_RANGE)
         return RemoteCmd.Profile(ModelProfile(name, url, ctx))
     }
 }

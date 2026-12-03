@@ -54,6 +54,7 @@ class RemoteReceiver : BroadcastReceiver() {
                 ok("model profile selected")
             }
         }
+        is RemoteCmd.Context -> context(app, cmd.ctx)
         RemoteCmd.Start -> start(app)
         RemoteCmd.Stop -> { Cluster.stop(); ok("stopping") }
         RemoteCmd.Rebalance -> { Cluster.rebalance(); ok("rebalance requested") }
@@ -100,6 +101,20 @@ class RemoteReceiver : BroadcastReceiver() {
         return ok("saved").put("role", role.name.lowercase())
     }
 
+    /** Sets the selected model's context size, and reloads the model when it is running with another one. */
+    private fun context(app: Context, ctx: Int): JSONObject {
+        val list = Prefs.profiles(app)
+        if (list.isEmpty()) return fail("no model profile")
+        val i = Prefs.selectedProfile(app).coerceIn(0, list.size - 1)
+        list[i] = list[i].copy(ctx = ctx)
+        Prefs.saveProfiles(app, list)
+        Cluster.configChanged()
+        val running = Cluster.runningCtx()
+        val reload = running != null && running != ctx
+        if (reload) Cluster.setContext(ctx)
+        return ok("context set to $ctx for ${list[i].name}" + if (reload) "; reloading the model" else "")
+    }
+
     private fun start(app: Context): JSONObject {
         if (Cluster.busy) return ok("already running").put("state", Cluster.state.name)
         val cfg = Prefs.config(app)
@@ -144,6 +159,8 @@ class RemoteReceiver : BroadcastReceiver() {
             .put("totalMb", Net.totalMb(app))
             .put("heldMb", Cluster.heldMb)
             .put("profile", profiles.getOrNull(Prefs.selectedProfile(app))?.name ?: "")
+            .put("ctx", profiles.getOrNull(Prefs.selectedProfile(app))?.ctx ?: 0)
+            .put("runningCtx", Cluster.runningCtx() ?: 0)
             .put("profiles", JSONArray(profiles.map { it.name }))
             .put("serverUrl", Cluster.serverUrl())
             .put("workers", Cluster.peersSummary())

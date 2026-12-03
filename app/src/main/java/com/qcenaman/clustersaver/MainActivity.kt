@@ -10,24 +10,30 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.integration.android.IntentIntegrator
 import com.journeyapps.barcodescanner.BarcodeEncoder
+import com.qcenaman.clustersaver.core.ChatApi
 import com.qcenaman.clustersaver.core.ModelProfile
 import com.qcenaman.clustersaver.core.Paired
 import com.qcenaman.clustersaver.core.Pairing
@@ -58,13 +64,20 @@ class MainActivity : Activity() {
     private lateinit var shizukuBtn: Button
     private lateinit var batteryBtn: Button
     private var profiles = mutableListOf<ModelProfile>()
+    private lateinit var chat: ChatPanel
+    private lateinit var clusterView: View
+    private lateinit var tabCluster: TextView
+    private lateinit var tabChat: TextView
+    private lateinit var ctxTv: TextView
+    private lateinit var ctxSeek: SeekBar
+    private lateinit var ctxApplyBtn: Button
 
     private val shizukuListener = Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refresh() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Cluster.init(this)
-        setContentView(buildUi())
+        setContentView(buildRoot())
         loadConfig()
         runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -78,9 +91,11 @@ class MainActivity : Activity() {
         Cluster.configListener = { loadConfig(); refresh() }
         loadConfig()
         refresh()
+        showTab(Prefs.chatTab(this))
     }
 
     override fun onPause() {
+        chat.hide()
         saveConfig()
         Cluster.listener = null
         Cluster.configListener = null
@@ -116,6 +131,74 @@ class MainActivity : Activity() {
     }
 
     private fun edit(type: Int) = EditText(this).apply { inputType = type }
+
+    private fun seekListener(onChange: () -> Unit, onDone: () -> Unit = {}) = object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) = onChange()
+        override fun onStartTrackingTouch(s: SeekBar?) = Unit
+        override fun onStopTrackingTouch(s: SeekBar?) = onDone()
+    }
+
+    /** Two tabs: Cluster (all the settings, as before) and Chat (talk to the model). */
+    private fun buildRoot(): View {
+        chat = ChatPanel(this)
+        clusterView = buildUi()
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tabCluster = tab("Cluster") { showTab(false) }
+        tabChat = tab("Chat") { showTab(true) }
+        bar.addView(tabCluster, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(tabChat, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val frame = FrameLayout(this)
+        frame.addView(clusterView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(chat.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(frame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        applyInsets(root)
+        showTab(Prefs.chatTab(this))
+        return root
+    }
+
+    private fun tab(text: String, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 16f
+        gravity = Gravity.CENTER
+        setPadding(0, dp(12), 0, dp(12))
+        setOnClickListener { onClick() }
+    }
+
+    private fun styleTab(t: TextView, on: Boolean) {
+        t.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+        t.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFF9E9E9E.toInt())
+        t.setBackgroundColor(if (on) 0xFF2C2C2C.toInt() else 0xFF161616.toInt())
+    }
+
+    private fun showTab(chatOn: Boolean) {
+        clusterView.visibility = if (chatOn) View.GONE else View.VISIBLE
+        chat.view.visibility = if (chatOn) View.VISIBLE else View.GONE
+        styleTab(tabCluster, !chatOn)
+        styleTab(tabChat, chatOn)
+        Prefs.setChatTab(this, chatOn)
+        if (chatOn) chat.show() else chat.hide()
+    }
+
+    /** Keeps the tabs below the status bar and the chat's text box above the keyboard. */
+    private fun applyInsets(root: View) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            root.setOnApplyWindowInsetsListener { v, insets ->
+                val i = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
+                )
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+                WindowInsets.CONSUMED
+            }
+        } else {
+            // Android 10 and older (the Note 9): no inset types yet, and resizing the window is how the
+            // text box stays above the keyboard there. Deprecated only from Android 11, which takes the branch above.
+            @Suppress("DEPRECATION")
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+    }
 
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
@@ -171,6 +254,17 @@ class MainActivity : Activity() {
         profRow.addView(button("Edit") { editProfile(profileSp.selectedItemPosition) })
         profRow.addView(button("Delete") { deleteProfile(profileSp.selectedItemPosition) })
         hostBox.addView(profRow)
+        ctxTv = label("").apply { textSize = 16f; setTypeface(typeface, Typeface.BOLD) }
+        hostBox.addView(ctxTv)
+        ctxSeek = SeekBar(this).apply { max = ChatApi.SLIDER_MAX; setPadding(dp(8), dp(12), dp(8), dp(12)) }
+        ctxSeek.setOnSeekBarChangeListener(seekListener({ showCtx() }, { saveCtx() }))
+        hostBox.addView(ctxSeek)
+        hostBox.addView(label("8k to 128k tokens, saved for the selected model. More context lets a chat run longer but needs more memory on every device; if loading fails, go lower. Used on the next Start."))
+        ctxApplyBtn = button("Reload the running model with this context") {
+            Cluster.setContext(ChatApi.ctxFromSlider(ctxSeek.progress))
+            refresh()
+        }
+        hostBox.addView(ctxApplyBtn)
         hostBox.addView(header("Model split"))
         splitTv = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true) }
         hostBox.addView(splitTv)
@@ -230,7 +324,11 @@ class MainActivity : Activity() {
         profileSp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, profiles.map { it.name })
         if (profiles.isNotEmpty()) profileSp.setSelection(select.coerceIn(0, profiles.size - 1))
         profileSp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) = Prefs.setSelectedProfile(this@MainActivity, pos)
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                Prefs.setSelectedProfile(this@MainActivity, pos)
+                profiles.getOrNull(pos)?.let { ctxSeek.progress = ChatApi.sliderFromCtx(it.ctx) }
+                showCtx()
+            }
             override fun onNothingSelected(p: AdapterView<*>?) = Unit
         }
     }
@@ -253,8 +351,16 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val name = edit(InputType.TYPE_CLASS_TEXT).apply { hint = "Name"; setText(p?.name ?: "") }
         val url = edit(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply { hint = "https://…/model.gguf"; setText(p?.url ?: "") }
-        val ctx = edit(InputType.TYPE_CLASS_NUMBER).apply { hint = "Context size"; setText((p?.ctx ?: 4096).toString()) }
-        box.addView(name); box.addView(url); box.addView(ctx)
+        val ctxLabel = label("")
+        val ctx = SeekBar(this).apply {
+            max = ChatApi.SLIDER_MAX
+            progress = ChatApi.sliderFromCtx(p?.ctx ?: ChatApi.CTX_MIN)
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+        }
+        val showDialogCtx = { ctxLabel.text = "Context size: ${ChatApi.ctxLabel(ChatApi.ctxFromSlider(ctx.progress))} tokens" }
+        ctx.setOnSeekBarChangeListener(seekListener(showDialogCtx))
+        showDialogCtx()
+        box.addView(name); box.addView(url); box.addView(ctxLabel); box.addView(ctx)
         AlertDialog.Builder(this)
             .setTitle(if (p == null) "New model" else "Edit model")
             .setView(box)
@@ -262,7 +368,7 @@ class MainActivity : Activity() {
                 val np = ModelProfile(
                     name.text.toString().trim().ifEmpty { "Model" },
                     url.text.toString().trim(),
-                    ctx.text.toString().toIntOrNull()?.coerceIn(256, 262144) ?: 4096,
+                    ChatApi.ctxFromSlider(ctx.progress),
                 )
                 if (!np.url.startsWith("https://") || !Scripts.isValidModelFile(np.file)) {
                     Toast.makeText(this, "The URL must be https and end in a .gguf file name", Toast.LENGTH_LONG).show()
@@ -340,7 +446,8 @@ class MainActivity : Activity() {
     private fun refresh() {
         val st = Cluster.state
         stateTv.text = st.label
-        urlTv.text = if (st == Cluster.State.SERVING) "Chat: ${Cluster.serverUrl()}  (open it in any browser on your Wi-Fi)" else ""
+        urlTv.text = if (st == Cluster.State.SERVING) "Model running · talk to it in the Chat tab (or any browser on your Wi-Fi: ${Cluster.serverUrl()})" else ""
+        tabChat.text = if (st == Cluster.State.SERVING) "Chat ●" else "Chat"
         val shizukuOk = ShizukuShell.granted()
         val batteryOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         checksTv.text = listOf(
@@ -374,5 +481,27 @@ class MainActivity : Activity() {
                 .show()
         }
         logTv.text = Cluster.logText()
+        showCtx()
+        chat.clusterChanged()
+    }
+
+    private fun showCtx() {
+        val ctx = ChatApi.ctxFromSlider(ctxSeek.progress)
+        val running = Cluster.runningCtx()
+        val differs = running != null && running != ctx
+        ctxTv.text = "Context size: ${ChatApi.ctxLabel(ctx)} tokens" +
+            if (differs) "  (running now with ${ChatApi.ctxLabel(running ?: 0)})" else ""
+        ctxApplyBtn.visibility = if (differs) View.VISIBLE else View.GONE
+    }
+
+    private fun saveCtx() {
+        val i = profileSp.selectedItemPosition
+        val p = profiles.getOrNull(i) ?: return
+        val ctx = ChatApi.ctxFromSlider(ctxSeek.progress)
+        if (p.ctx != ctx) {
+            profiles[i] = p.copy(ctx = ctx)
+            Prefs.saveProfiles(this, profiles)
+        }
+        showCtx()
     }
 }

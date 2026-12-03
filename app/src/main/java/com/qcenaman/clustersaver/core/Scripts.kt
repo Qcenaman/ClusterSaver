@@ -193,7 +193,7 @@ object Scripts {
                 cs_fast
                 ${threadsLine(threads)}
                 cd $BIN
-                setsid nohup @TS $BIN/llama-server -m ${quote(model)} --rpc $rpc --tensor-split $ts -ngl 999$ot --fit off -c $ctx -t "@T" --host 0.0.0.0 --port $SERVER_PORT > $DIR/cs-server.log 2>&1 < /dev/null &
+                setsid nohup @TS $BIN/llama-server -m ${quote(model)} --rpc $rpc --tensor-split $ts -ngl 999$ot --fit off -np 1 -c $ctx -t "@T" --host 0.0.0.0 --port $SERVER_PORT > $DIR/cs-server.log 2>&1 < /dev/null &
                 sleep 2
                 echo "THREADS=@T"
                 echo "OVERRIDE=${if (keepOutputOnHost) "on" else ""}"

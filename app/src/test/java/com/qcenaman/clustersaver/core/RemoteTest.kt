@@ -25,6 +25,18 @@ class RemoteTest {
     }
 
     @Test
+    fun contextIsKeptBetween8kAnd128k() {
+        assertEquals(RemoteCmd.Context(65536), Remote.parse(mapOf("cmd" to "ctx", "ctx" to "65536")))
+        assertEquals(RemoteCmd.Context(131072), Remote.parse(mapOf("cmd" to "context", "ctx" to "131072")))
+        assertTrue(Remote.parse(mapOf("cmd" to "ctx", "ctx" to "4096")) is RemoteCmd.Bad)
+        assertTrue(Remote.parse(mapOf("cmd" to "ctx", "ctx" to "262144")) is RemoteCmd.Bad)
+        assertTrue(Remote.parse(mapOf("cmd" to "ctx")) is RemoteCmd.Bad)
+        assertTrue(Remote.parse(mapOf("cmd" to "profile", "name" to "x", "url" to "https://a.b/m.gguf", "ctx" to "2048")) is RemoteCmd.Bad)
+        val p = Remote.parse(mapOf("cmd" to "profile", "name" to "x", "url" to "https://a.b/m.gguf")) as RemoteCmd.Profile
+        assertEquals(8192, p.profile.ctx)
+    }
+
+    @Test
     fun pairsAWorkerWithTheDefaultPort() {
         val c = Remote.parse(mapOf("cmd" to "pair", "id" to "abcdef012345", "ip" to "192.168.1.5", "name" to "S24"))
         assertEquals(RemoteCmd.Pair(Paired("abcdef012345", "S24", "192.168.1.5", 50052)), c)
