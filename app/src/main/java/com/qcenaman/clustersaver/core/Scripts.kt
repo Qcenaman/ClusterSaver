@@ -215,6 +215,9 @@ object Scripts {
         ) + "\n"
     }
 
+    /** Prints ALIVE while the rpc-server process exists, busy or not. */
+    fun rpcAlive(): String = "if pgrep -f '$RPC_PATTERN' > /dev/null; then echo ALIVE; else echo GONE; fi\n"
+
     /** Cores and scheduler group of the running rpc-server. */
     fun health(): String = HELPERS + "\ncs_health || echo NO_RPC\n"
 

@@ -68,6 +68,9 @@ object Cluster {
     @Volatile private var healthFails = 0
     @Volatile private var restarts = 0
     @Volatile private var rpcMisses = 0
+    /** Worker: the rpc-server process is up (it may be too busy to answer a connection while the host loads). */
+    @Volatile private var rpcUp = false
+    @Volatile private var busyNoted = false
     @Volatile private var restartPending = false
     @Volatile private var paired: List<Paired> = emptyList()
     @Volatile private var hostAddr: InetAddress? = null
@@ -329,6 +332,8 @@ object Cluster {
         when (tag) {
             "worker-rpc" -> if (state == State.STARTING) {
                 if (ok) {
+                    rpcUp = true
+                    busyNoted = false
                     set(State.WORKER_RUNNING)
                     log("Worker ready on port ${cfg.rpcPort}${runNote(stdout)}")
                     noteHealth(stdout)
@@ -414,7 +419,7 @@ object Cluster {
         val ip = Net.localIp() ?: return null
         return Announcement(
             cfg.name, ip, cfg.rpcPort, Net.freeMb(app), cfg.sharePct,
-            Net.portOpen("127.0.0.1", cfg.rpcPort), false, Prefs.deviceId(app), Bench.lastGbps,
+            rpcUp, false, Prefs.deviceId(app), Bench.lastGbps,
         )
     }
 
@@ -527,9 +532,20 @@ object Cluster {
             State.WORKER_RUNNING -> {
                 if (Net.portOpen("127.0.0.1", cfg.rpcPort)) {
                     rpcMisses = 0
+                    rpcUp = true
+                    busyNoted = false
                     if (checkHealth) main.post { ShellRunner.run("health", Scripts.health()) }
                 } else if (++rpcMisses >= 3) {
                     rpcMisses = 0
+                    // While the host sends weights the server doesn't answer new connections. Only a server
+                    // that is really gone is restarted: restarting a busy one killed the model the host was loading.
+                    if (rpcProcessAlive()) {
+                        if (!busyNoted) log("rpc-server is busy serving the host; leaving it running")
+                        busyNoted = true
+                        return
+                    }
+                    rpcUp = false
+                    busyNoted = false
                     log("rpc-server stopped – restarting it")
                     main.post { ShellRunner.run("worker-restart", Scripts.startRpc("0.0.0.0", cfg.rpcPort, cfg.threads)) }
                 }
@@ -541,6 +557,10 @@ object Cluster {
             else -> Unit
         }
     }
+
+    /** True unless Shizuku can confirm the rpc-server process is gone (when in doubt, don't kill a working server). */
+    private fun rpcProcessAlive(): Boolean =
+        runCatching { ShizukuShell.exec(Scripts.rpcAlive()).second.contains("ALIVE") }.getOrDefault(true)
 
     private fun hostWatch() {
         val now = System.currentTimeMillis()

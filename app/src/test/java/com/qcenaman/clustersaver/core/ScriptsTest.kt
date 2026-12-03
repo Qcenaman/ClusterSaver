@@ -19,6 +19,7 @@ class ScriptsTest {
     fun processPatternsFindTheServersButNeverTheScriptItself() {
         val scripts = listOf(
             Scripts.health(),
+            Scripts.rpcAlive(),
             Scripts.startRpc("0.0.0.0", 50052, 4),
             Scripts.startServer(model, endpoints, listOf(1, 1), 4096, 4),
             Scripts.stopServer(),
