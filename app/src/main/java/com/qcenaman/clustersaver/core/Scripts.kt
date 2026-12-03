@@ -105,6 +105,7 @@ object Scripts {
         )
     }
 
+    /** The model file may be a symlink to shared storage, so its size is read through the link (stat -L). */
     fun prepareModel(url: String, file: String): String {
         require(FILE.matches(file)) { "model file name must look like name.gguf" }
         require(url.startsWith("https://")) { "model URL must start with https://" }
@@ -119,7 +120,7 @@ object Scripts {
               curl -fL --retry 5 -C - -o $f.part ${quote(url)}
               mv $f.part $f
             fi
-            echo SIZE=${'$'}(stat -c %s $f)
+            echo SIZE=${'$'}(stat -L -c %s $f)
             """.trimIndent()
         )
     }

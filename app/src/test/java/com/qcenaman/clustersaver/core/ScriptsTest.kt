@@ -41,6 +41,14 @@ class ScriptsTest {
     }
 
     @Test
+    fun modelSizeIsReadThroughASymlink() {
+        // A model symlinked from /sdcard was measured as the link itself (0 MB) and the host tried to load it alone.
+        val s = Scripts.prepareModel("https://example.com/m.gguf", "m.gguf")
+        assertTrue(s.contains("SIZE=\$(stat -L -c %s 'm.gguf')"))
+        assertFalse(Regex("stat -c").containsMatchIn(s))
+    }
+
+    @Test
     fun serverCommandHasSplitAndRpc() {
         val s = Scripts.startServer("Qwen3-14B-Q4_K_M.gguf", endpoints, listOf(8976, 3585), 4096, 4)
         assertTrue(s.contains("--rpc 127.0.0.1:50052,192.168.1.20:50052"))
