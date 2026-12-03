@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.qcenaman.clustersaver.core.Remote
 import com.qcenaman.clustersaver.core.RemoteCmd
+import com.qcenaman.clustersaver.core.Scripts
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -105,7 +106,7 @@ class RemoteReceiver : BroadcastReceiver() {
         val profiles = Prefs.profiles(app)
         val profile = profiles.getOrNull(Prefs.selectedProfile(app).coerceIn(0, maxOf(0, profiles.size - 1)))
         if (cfg.role == Role.HOST && profile == null) return fail("the host has no model profile")
-        if (!TermuxRunner.installed(app) || !TermuxRunner.permitted(app)) return fail("Termux is missing or not allowed for ClusterSaver")
+        if (!ShizukuShell.granted()) return fail("Shizuku isn't running or ClusterSaver isn't allowed in it")
         return try {
             Cluster.start(profile)
             ok("starting as ${cfg.role.name.lowercase()}")
@@ -137,8 +138,8 @@ class RemoteReceiver : BroadcastReceiver() {
             .put("killAll", KillAll.active)
             .put("killAllStatus", KillAll.status())
             .put("shizuku", runCatching { ShizukuShell.granted() }.getOrDefault(false))
-            .put("termux", TermuxRunner.installed(app) && TermuxRunner.permitted(app))
-            .put("setupDone", Prefs.setupDone(app))
+            .put("llama", Scripts.LLAMA_BUILD)
+            .put("setupDone", Llama.ready)
             .put("freeMb", Net.freeMb(app))
             .put("totalMb", Net.totalMb(app))
             .put("heldMb", Cluster.heldMb)

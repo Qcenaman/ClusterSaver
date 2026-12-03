@@ -10,15 +10,16 @@ object Cores {
     }.distinct()
 
     /**
-     * One thread per fast core the process may run on, never more: llama.cpp threads wait for each
-     * other every step, so a thread on a slow core slows all of them. [maxFreq] maps each allowed
-     * core to its top frequency (0 if unknown).
+     * One thread per big core, never more: llama.cpp threads wait for each other every step, so a thread
+     * on a little core slows all of them. A big core reaches at least 70% of the fastest core's top
+     * frequency (the same rule as cs_fast in [Scripts]). [maxFreq] maps each core to its top frequency
+     * (0 if unknown).
      */
     fun fastCount(maxFreq: Map<Int, Long>): Int {
         if (maxFreq.isEmpty()) return 2
         val top = maxFreq.values.max()
-        val fast = if (top > 0) maxFreq.count { it.value * 10 >= top * 8 } else maxFreq.size / 2
-        return fast.coerceIn(2, 6)
+        val fast = if (top > 0) maxFreq.count { it.value * 100 >= top * 70 } else maxFreq.size / 2
+        return fast.coerceIn(2, 8)
     }
 
     /** Samsung parks heavy background work in an "abnormal" or background group that only has slow cores. */

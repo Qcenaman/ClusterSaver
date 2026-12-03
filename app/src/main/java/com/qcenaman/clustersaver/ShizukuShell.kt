@@ -2,6 +2,9 @@ package com.qcenaman.clustersaver
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 import com.qcenaman.clustersaver.core.FreezePlan
 import rikka.shizuku.Shizuku
 
@@ -34,14 +37,35 @@ object ShizukuShell {
     }
 }
 
+/**
+ * Runs a cluster script as shell through Shizuku on a background thread; the result goes to
+ * [Cluster.onShellResult] on the main thread. False if Shizuku isn't ready.
+ */
+object ShellRunner {
+    private val pool = Executors.newCachedThreadPool()
+    private val main = Handler(Looper.getMainLooper())
+
+    fun run(tag: String, script: String): Boolean {
+        if (!ShizukuShell.granted()) {
+            Cluster.log("Shizuku isn't running, or ClusterSaver isn't allowed in it")
+            return false
+        }
+        pool.execute {
+            val (code, out) = runCatching { ShizukuShell.exec(script) }.getOrElse { -1 to (it.message ?: it.toString()) }
+            main.post { Cluster.onShellResult(tag, code, out, "") }
+        }
+        return true
+    }
+}
+
 /** Freezes (suspends) user apps while the cluster runs and puts them back afterwards. */
 object Freezer {
     fun userId(): Int = android.os.Process.myUserHandle().hashCode()
 
-    /** Stops the phone from freezing Termux and this app while there is work to do. Safe to call often. */
+    /** Stops the phone from freezing this app while there is work to do. Safe to call often. */
     fun keepRunning(ctx: Context) {
         if (!ShizukuShell.granted()) return
-        runCatching { ShizukuShell.exec(FreezePlan.keepRunningScript(listOf(TermuxRunner.PACKAGE, ctx.packageName))) }
+        runCatching { ShizukuShell.exec(FreezePlan.keepRunningScript(listOf(ctx.packageName))) }
     }
 
     fun freeze(ctx: Context, cfg: DeviceConfig): Int {
@@ -73,13 +97,12 @@ object Freezer {
     }
 
     /**
-     * Takes ClusterSaver and Termux off Android's battery limits, so llama.cpp isn't slowed down or
-     * stopped once the screen is off. Same as choosing Unrestricted in Settings. False if Shizuku isn't ready.
+     * Takes ClusterSaver off Android's battery limits, so it keeps the cluster going once the screen is off. Same as choosing Unrestricted in Settings. False if Shizuku isn't ready.
      */
     fun unrestrictBattery(ctx: Context): Boolean {
         if (!ShizukuShell.granted()) return false
         return runCatching {
-            ShizukuShell.exec(FreezePlan.unrestrictScript(listOf(ctx.packageName, TermuxRunner.PACKAGE))).first == 0
+            ShizukuShell.exec(FreezePlan.unrestrictScript(listOf(ctx.packageName))).first == 0
         }.getOrDefault(false)
     }
 

@@ -4,10 +4,6 @@ package com.qcenaman.clustersaver.core
 object FreezePlan {
     val ALWAYS_KEEP = setOf(
         "com.qcenaman.clustersaver",
-        "com.termux",
-        "com.termux.api",
-        "com.termux.boot",
-        "com.termux.widget",
         "moe.shizuku.privileged.api",
         "com.catchingnow.icebox",
         "com.anthropic.claude",
@@ -37,7 +33,7 @@ object FreezePlan {
 
     /**
      * Some phones (Red Magic) freeze background apps while the screen is off, foreground service or not,
-     * which stops Termux in the middle of a build or a running model. This keeps the given apps unfrozen
+     * which would stop this app in the middle of a run. This keeps the given apps unfrozen
      * for as long as their process lives. Older Android has no such command and just prints an error.
      */
     fun keepRunningScript(packages: List<String>): String =

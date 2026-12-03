@@ -2,8 +2,6 @@ package com.qcenaman.clustersaver
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -58,7 +56,6 @@ class MainActivity : Activity() {
     private lateinit var startBtn: Button
     private lateinit var stopBtn: Button
     private lateinit var shizukuBtn: Button
-    private lateinit var termuxBtn: Button
     private lateinit var batteryBtn: Button
     private var profiles = mutableListOf<ModelProfile>()
 
@@ -134,22 +131,10 @@ class MainActivity : Activity() {
         checksTv = TextView(this)
         root.addView(checksTv)
         shizukuBtn = button("Allow Shizuku") { ShizukuShell.request(1) }
-        termuxBtn = button("Allow Termux commands") { requestPermissions(arrayOf(TermuxRunner.PERMISSION), 3) }
         batteryBtn = button("Set battery to Unrestricted") { askBattery() }
-        root.addView(shizukuBtn); root.addView(termuxBtn); root.addView(batteryBtn)
-        root.addView(label("Once in Termux, paste this line so ClusterSaver may run commands there:"))
-        root.addView(TextView(this).apply {
-            text = TermuxRunner.ENABLE_LINE
-            typeface = Typeface.MONOSPACE
-            textSize = 12f
-            setTextIsSelectable(true)
-        })
-        root.addView(button("Copy that line") {
-            getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("termux", TermuxRunner.ENABLE_LINE))
-            Toast.makeText(this, "Copied – paste it in Termux", Toast.LENGTH_SHORT).show()
-        })
-        root.addView(button("Set up Termux (build llama.cpp)") { saveConfig(); Cluster.setup() })
+        root.addView(shizukuBtn); root.addView(batteryBtn)
+        root.addView(label("llama.cpp runs through Shizuku on the big cores; no Termux needed. Start installs it if it's missing."))
+        root.addView(button("Install llama.cpp (${Scripts.LLAMA_BUILD})") { saveConfig(); Cluster.setup() })
 
         root.addView(header("This device"))
         root.addView(label("Name"))
@@ -350,7 +335,6 @@ class MainActivity : Activity() {
 
     private fun askBattery() {
         startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        Toast.makeText(this, "Also set Termux's battery usage to Unrestricted", Toast.LENGTH_LONG).show()
     }
 
     private fun refresh() {
@@ -358,8 +342,6 @@ class MainActivity : Activity() {
         stateTv.text = st.label
         urlTv.text = if (st == Cluster.State.SERVING) "Chat: ${Cluster.serverUrl()}  (open it in any browser on your Wi-Fi)" else ""
         val shizukuOk = ShizukuShell.granted()
-        val termuxInstalled = TermuxRunner.installed(this)
-        val termuxOk = termuxInstalled && TermuxRunner.permitted(this)
         val batteryOk = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         checksTv.text = listOf(
             (if (shizukuOk) "✓" else "✗") + " Shizuku " + when {
@@ -367,12 +349,7 @@ class MainActivity : Activity() {
                 ShizukuShell.running() -> "running, needs permission"
                 else -> "not running"
             },
-            (if (termuxOk) "✓" else "✗") + " Termux " + when {
-                !termuxInstalled -> "not installed (get it from F-Droid or GitHub)"
-                termuxOk -> "allowed"
-                else -> "needs permission"
-            },
-            (if (Prefs.setupDone(this)) "✓" else "✗") + " llama.cpp built",
+            (if (Llama.ready) "✓" else "✗") + " llama.cpp ${Scripts.LLAMA_BUILD} " + if (Llama.ready) "installed" else "not installed yet",
             (if (batteryOk) "✓" else "✗") + " battery unrestricted",
             "Frozen apps: ${Prefs.frozen(this).size}",
             if (st == Cluster.State.WORKER_RUNNING && Cluster.heldMb > 0) "Holding ${Cluster.heldMb} MB for the host" else "Holding nothing for a host",
@@ -382,7 +359,6 @@ class MainActivity : Activity() {
                 ", ${Bench.fastCores()} fast cores",
         ).joinToString("\n")
         shizukuBtn.visibility = if (shizukuOk) View.GONE else View.VISIBLE
-        termuxBtn.visibility = if (termuxOk || !termuxInstalled) View.GONE else View.VISIBLE
         batteryBtn.visibility = if (batteryOk) View.GONE else View.VISIBLE
         startBtn.isEnabled = !Cluster.busy
         stopBtn.isEnabled = Cluster.state != Cluster.State.IDLE

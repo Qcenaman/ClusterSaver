@@ -23,11 +23,11 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-/** The app's brain: one per process. Drives Termux, freezing, discovery and the host watchdog. */
+/** The app's brain: one per process. Drives llama.cpp (as shell, through Shizuku), freezing, discovery and the host watchdog. */
 object Cluster {
     enum class State(val label: String) {
         IDLE("Idle"),
-        SETTING_UP("Building llama.cpp in Termux…"),
+        SETTING_UP("Installing llama.cpp…"),
         STARTING("Starting…"),
         WORKER_RUNNING("Worker running"),
         PREPARING_MODEL("Getting the model ready…"),
@@ -63,6 +63,7 @@ object Cluster {
     @Volatile private var role = Role.WORKER
     @Volatile private var model: ModelProfile? = null
     @Volatile private var modelBytes = 0L
+    @Volatile private var modelPath = ""
     @Volatile private var loadingSince = 0L
     @Volatile private var healthFails = 0
     @Volatile private var restarts = 0
@@ -88,6 +89,8 @@ object Cluster {
             app = ctx.applicationContext
             role = Prefs.config(app).role
             paired = Prefs.paired(app)
+            Bench.apkPath = app.applicationInfo.sourceDir
+            Thread { runCatching { Llama.check() }; notifyUi() }.apply { isDaemon = true; start() }
         }
     }
 
@@ -124,9 +127,10 @@ object Cluster {
 
     fun setup() {
         if (busy) { log("Stop the cluster first"); return }
-        if (TermuxRunner.run(app, "setup", Scripts.setup())) {
-            set(State.SETTING_UP)
-            log("Building llama.cpp in Termux. The first time takes 15–40 minutes; keep the device plugged in.")
+        set(State.SETTING_UP)
+        io.execute {
+            runCatching { Llama.ensure(app, force = true) }.onFailure { log("Installing llama.cpp failed: ${it.message}") }
+            main.post { if (state == State.SETTING_UP) set(State.IDLE) }
         }
     }
 
@@ -134,7 +138,10 @@ object Cluster {
         if (busy) return
         val cfg = Prefs.config(app)
         role = cfg.role
-        if (!Prefs.setupDone(app)) log("If llama.cpp isn't built on this device yet, tap Set up Termux first.")
+        if (!ShizukuShell.granted()) {
+            log("Start Shizuku and allow ClusterSaver in it first: llama.cpp runs through it")
+            return
+        }
         if (role == Role.HOST) {
             if (profile == null || !Scripts.isValidModelFile(profile.file)) {
                 log("Pick a model profile whose URL ends in .gguf")
@@ -160,12 +167,16 @@ object Cluster {
                 val n = runCatching { Freezer.freeze(app, cfg) }.getOrElse { log("Freezing failed: ${it.message}"); 0 }
                 if (n > 0) log("Froze $n apps")
             }
-            if (Freezer.unrestrictBattery(app)) log("Battery set to unrestricted for ClusterSaver and Termux")
+            if (Freezer.unrestrictBattery(app)) log("Battery set to unrestricted for ClusterSaver")
+            if (!Llama.ensure(app)) {
+                main.post { fail("llama.cpp isn't installed on this device and couldn't be installed") }
+                return@execute
+            }
             log("Free memory: ${Net.freeMb(app)} of ${Net.totalMb(app)} MB, memory speed ${gbps(Bench.memGbps())}")
             val host = role == Role.HOST
             val script = Scripts.startRpc(if (host) "127.0.0.1" else "0.0.0.0", cfg.rpcPort, cfg.threads)
             main.post {
-                if (!TermuxRunner.run(app, if (host) "host-rpc" else "worker-rpc", script)) fail("Couldn't start Termux")
+                if (!ShellRunner.run(if (host) "host-rpc" else "worker-rpc", script)) fail("Couldn't start rpc-server")
             }
         }
     }
@@ -179,7 +190,7 @@ object Cluster {
         set(State.STOPPING)
         io.execute {
             if (wasWorker) Discovery.sendLeaving(app)
-            main.post { TermuxRunner.run(app, "stop", Scripts.stopAll()) }
+            main.post { ShellRunner.run("stop", Scripts.stopAll()) }
             restoreApps()
             activeEndpoints = emptyList()
             hostAddr = null
@@ -311,18 +322,11 @@ object Cluster {
 
     // ---- results and events ----
 
-    fun onTermuxResult(tag: String, exit: Int, stdout: String, stderr: String) {
+    fun onShellResult(tag: String, exit: Int, stdout: String, stderr: String) {
         val ok = exit == 0
         val tail = (stdout + "\n" + stderr).lines().filter { it.isNotBlank() }.takeLast(8).joinToString("\n")
         val cfg = Prefs.config(app)
         when (tag) {
-            "setup" -> {
-                if (ok && stdout.contains("SETUP_OK")) {
-                    Prefs.setSetupDone(app, true)
-                    log("llama.cpp is built and ready on this device")
-                } else log("Setup failed:\n$tail")
-                if (state == State.SETTING_UP) set(State.IDLE)
-            }
             "worker-rpc" -> if (state == State.STARTING) {
                 if (ok) {
                     set(State.WORKER_RUNNING)
@@ -335,24 +339,15 @@ object Cluster {
                 val m = model
                 if (ok && m != null) {
                     set(State.PREPARING_MODEL)
+                    log("Local rpc-server ready${runNote(stdout)}")
                     noteHealth(stdout)
-                    log("Checking ${m.file} (downloads the first time, can take a while)…")
-                    if (!TermuxRunner.run(app, "model", Scripts.prepareModel(m.url, m.file))) fail("Couldn't reach Termux")
+                    io.execute { prepareModel(m) }
                 } else fail("Local rpc-server didn't start:\n$tail")
-            }
-            "model" -> if (state == State.PREPARING_MODEL) {
-                val size = Scripts.parseSize(stdout)
-                if (ok && size != null) {
-                    modelBytes = size
-                    log("Model ready (${size / 1_048_576} MB)")
-                    launch()
-                } else fail("Model download failed:\n$tail")
             }
             "server" -> if (ok) {
                 val kept = Scripts.parseValue(stdout, "OVERRIDE") == "on"
                 log("llama-server is loading the model${runNote(stdout)}" +
-                    if (kept) ", output layer kept on this device"
-                    else ". This llama.cpp build can't keep the output layer here; tap Set up Termux to update it")
+                    if (kept) ", output layer kept on this device" else "")
             } else fail("llama-server didn't start:\n$tail")
             "server-log" -> log("Server log:\n$tail")
             "health" -> noteHealth(stdout)
@@ -376,8 +371,7 @@ object Cluster {
         if (now == throttled) return
         throttled = now
         log(
-            if (now) "Android moved llama.cpp to its slow-core group (cores $cpus), so this device now runs slower. " +
-                "Check that battery is Unrestricted for both Termux and ClusterSaver."
+            if (now) "Android moved llama.cpp to its slow-core group (cores $cpus), so this device now runs slower"
             else "llama.cpp is back on its normal cores ($cpus)"
         )
     }
@@ -466,6 +460,23 @@ object Cluster {
         return listOf(local) + others
     }
 
+    /** Host, off the main thread: finds the model on this device, downloading it into the app's folder if needed. */
+    private fun prepareModel(m: ModelProfile) {
+        var found = Models.locate(app, m.file)
+        if (found == null) {
+            log("${m.file} isn't in Download: downloading it…")
+            if (Models.download(app, m.url, m.file)) found = Models.locate(app, m.file)
+        }
+        main.post {
+            if (state != State.PREPARING_MODEL) return@post
+            if (found == null) return@post fail("Model ${m.file} not found and couldn't be downloaded")
+            modelPath = found.first
+            modelBytes = found.second
+            log("Model ready: ${found.first} (${found.second / 1_048_576} MB)")
+            launch()
+        }
+    }
+
     private fun launch() {
         val m = model ?: return fail("No model selected")
         val cfg = Prefs.config(app)
@@ -485,8 +496,8 @@ object Cluster {
         loadingSince = System.currentTimeMillis()
         healthFails = 0
         set(State.LOADING)
-        val script = Scripts.startServer(m.file, activeEndpoints, shares.map { it.mb }, m.ctx, cfg.threads)
-        if (!TermuxRunner.run(app, "server", script)) fail("Couldn't start llama-server")
+        val script = Scripts.startServer(modelPath, activeEndpoints, shares.map { it.mb }, m.ctx, cfg.threads)
+        if (!ShellRunner.run("server", script)) fail("Couldn't start llama-server")
     }
 
     private fun restart(reason: String) {
@@ -499,7 +510,7 @@ object Cluster {
         restartPending = true
         log("Reloading the model: $reason")
         set(State.LOADING)
-        TermuxRunner.run(app, "kill-server", Scripts.stopServer())
+        ShellRunner.run("kill-server", Scripts.stopServer())
         // Give workers time to free their memory and report it before re-planning.
         main.postDelayed({
             restartPending = false
@@ -516,16 +527,16 @@ object Cluster {
             State.WORKER_RUNNING -> {
                 if (Net.portOpen("127.0.0.1", cfg.rpcPort)) {
                     rpcMisses = 0
-                    if (checkHealth) main.post { TermuxRunner.run(app, "health", Scripts.health()) }
+                    if (checkHealth) main.post { ShellRunner.run("health", Scripts.health()) }
                 } else if (++rpcMisses >= 3) {
                     rpcMisses = 0
                     log("rpc-server stopped – restarting it")
-                    main.post { TermuxRunner.run(app, "worker-restart", Scripts.startRpc("0.0.0.0", cfg.rpcPort, cfg.threads)) }
+                    main.post { ShellRunner.run("worker-restart", Scripts.startRpc("0.0.0.0", cfg.rpcPort, cfg.threads)) }
                 }
             }
             State.LOADING, State.SERVING -> if (!restartPending) {
                 hostWatch()
-                if (checkHealth && state == State.SERVING) main.post { TermuxRunner.run(app, "health", Scripts.health()) }
+                if (checkHealth && state == State.SERVING) main.post { ShellRunner.run("health", Scripts.health()) }
             }
             else -> Unit
         }
@@ -547,7 +558,7 @@ object Cluster {
                 main.post {
                     set(State.SERVING)
                     log("Model loaded. Chat at ${serverUrl()}")
-                    TermuxRunner.run(app, "split", Scripts.splitInfo())
+                    ShellRunner.run("split", Scripts.splitInfo())
                 }
             } else if (h == -1 && now - loadingSince > 60_000) crashed()
         } else {
@@ -558,7 +569,7 @@ object Cluster {
     private fun crashed() {
         healthFails = 0
         main.post {
-            TermuxRunner.run(app, "server-log", Scripts.serverLogTail())
+            ShellRunner.run("server-log", Scripts.serverLogTail())
             restart("the server stopped responding")
         }
     }

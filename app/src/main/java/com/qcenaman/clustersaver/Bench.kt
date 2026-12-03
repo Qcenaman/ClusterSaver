@@ -1,12 +1,17 @@
 package com.qcenaman.clustersaver
 
 import com.qcenaman.clustersaver.core.Cores
+import com.qcenaman.clustersaver.core.Scripts
 import java.io.File
 
-/** Measures this device: which cores it may use and how fast it reads memory. */
+/** Measures this device: its big cores and how fast it reads memory. */
 object Bench {
     @Volatile private var cached = 0.0
 
+    /** The app's APK, so the measurement can run as shell on the big cores. Set by [Cluster.init]. */
+    @Volatile var apkPath: String? = null
+
+    /** The cores this app may use right now (Android narrows this for background apps). */
     fun allowedCpus(): List<Int> = runCatching {
         File("/proc/self/status").readLines()
             .first { it.startsWith("Cpus_allowed_list:") }
@@ -14,8 +19,13 @@ object Bench {
             .let(Cores::parseCpuList)
     }.getOrDefault(emptyList()).ifEmpty { (0 until Runtime.getRuntime().availableProcessors()).toList() }
 
+    /** Every core the phone has, whatever group this app is in. llama.cpp runs as shell and may use all of them. */
+    fun allCpus(): List<Int> = runCatching {
+        Cores.parseCpuList(File("/sys/devices/system/cpu/present").readText())
+    }.getOrDefault(emptyList()).ifEmpty { allowedCpus() }
+
     fun fastCores(): Int = Cores.fastCount(
-        allowedCpus().associateWith { cpu ->
+        allCpus().associateWith { cpu ->
             runCatching {
                 File("/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq").readText().trim().toLong()
             }.getOrDefault(0L)
@@ -26,30 +36,41 @@ object Bench {
 
     /**
      * Memory read speed in GB/s. Token generation is limited by how fast weights stream from RAM, so this
-     * ranks devices better than core counts do. Takes well under a second; measured once per app start.
+     * ranks devices better than core counts do. Measured once per app start.
      */
     fun memGbps(): Double {
         if (cached > 0) return cached
-        cached = try {
-            measure()
-        } catch (t: Throwable) {
-            0.0
-        }
+        cached = best(1)
         return cached
     }
 
     /** Measures again (best of [runs]) instead of using the value kept from the app's start. */
     fun fresh(runs: Int = 3): Double {
-        val best = (1..runs).maxOf { runCatching { measure() }.getOrDefault(0.0) }
-        if (best > 0) cached = best
-        return best
+        val b = best(runs)
+        if (b > 0) cached = b
+        return b
     }
 
-    private fun measure(): Double {
-        val n = fastCores()
-        val per = (64 shl 20) / 8 / n // 64 MB in total
-        val data = Array(n) { LongArray(per) { 1L } }
-        val sums = LongArray(n)
+    /**
+     * Runs as shell on the big cores through Shizuku, the way llama.cpp runs. Measured inside the app instead,
+     * a screen-off phone gives a fraction of its real speed, because Android keeps background apps on little cores.
+     */
+    private fun best(runs: Int): Double {
+        val apk = apkPath
+        if (apk != null && ShizukuShell.granted()) {
+            val out = runCatching { ShizukuShell.exec(Scripts.bench(apk, runs)).second }.getOrNull()
+            val v = out?.let { Scripts.parseValue(it, "GBPS") }?.toDoubleOrNull()
+            if (v != null && v > 0) return v
+        }
+        return (1..runs).maxOf { runCatching { measure(fastCores()) }.getOrDefault(0.0) }
+    }
+
+    /** Reads 64 MB with [n] threads; returns GB/s. */
+    fun measure(n: Int): Double {
+        val threads = n.coerceIn(1, 16)
+        val per = (64 shl 20) / 8 / threads
+        val data = Array(threads) { LongArray(per) { 1L } }
+        val sums = LongArray(threads)
         val passes = 4
         val work = { t: Int ->
             val p = data[t]
@@ -65,10 +86,21 @@ object Bench {
         }
         work(0) // warm up
         val start = System.nanoTime()
-        val pool = (0 until n).map { t -> Thread { work(t) }.apply { start() } }
+        val pool = (0 until threads).map { t -> Thread { work(t) }.apply { start() } }
         pool.forEach { it.join() }
         val secs = (System.nanoTime() - start) / 1e9
-        val bytes = n.toDouble() * per * 8 * passes
+        val bytes = threads.toDouble() * per * 8 * passes
         return if (secs > 0 && sums[0] > 0) bytes / secs / 1e9 else 0.0
+    }
+}
+
+/** Entry point for app_process: the memory test run as shell (see [Scripts.bench]). Prints GBPS=<value>. */
+object BenchMain {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val n = args.getOrNull(0)?.toIntOrNull() ?: Bench.fastCores()
+        val runs = (args.getOrNull(1)?.toIntOrNull() ?: 3).coerceIn(1, 5)
+        val best = (1..runs).maxOf { runCatching { Bench.measure(n) }.getOrDefault(0.0) }
+        println("GBPS=$best")
     }
 }

@@ -20,12 +20,16 @@ class CoresTest {
     }
 
     @Test
-    fun countsOnlyFastCoresTheProcessMayUse() {
-        // Foreground group (cores 0-6): five cores within 80% of the best one.
-        assertEquals(5, Cores.fastCount(s24.filterKeys { it <= 6 }))
-        // Samsung's background/abnormal group (0-1, 5-6): only two.
-        assertEquals(2, Cores.fastCount(s24.filterKeys { it in setOf(0, 1, 5, 6) }))
-        // No frequency information: half the cores, within 2..6.
+    fun countsTheBigCoresAndLeavesTheLittleOnesOut() {
+        // S24 Ultra: everything but the two 2.27 GHz little cores.
+        assertEquals(6, Cores.fastCount(s24))
+        // Tab S9 Ultra: 3x 2.02 GHz little, 4x 2.8 GHz, 1x 3.36 GHz.
+        val tab = (0..2).associateWith { 2_016_000L } + (3..6).associateWith { 2_803_200L } + mapOf(7 to 3_360_000L)
+        assertEquals(5, Cores.fastCount(tab))
+        // A phone with no little cores (2 prime, 6 performance) uses all eight.
+        val allBig = (0..1).associateWith { 4_600_000L } + (2..7).associateWith { 3_600_000L }
+        assertEquals(8, Cores.fastCount(allBig))
+        // No frequency information: half the cores, within 2..8.
         assertEquals(4, Cores.fastCount((0..7).associateWith { 0L }))
         assertEquals(2, Cores.fastCount(emptyMap()))
     }

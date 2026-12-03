@@ -16,7 +16,8 @@ class FreezePlanTest {
     fun neverFreezesProtectedOrKeptApps() {
         val installed = listOf("com.termux", "moe.shizuku.privileged.api", "com.whatsapp", "com.spotify.music", "com.qcenaman.clustersaver")
         val keep = FreezePlan.parseKeep("com.whatsapp, nonsense")
-        assertEquals(listOf("com.spotify.music"), FreezePlan.candidates(installed, keep))
+        // Termux is no longer needed by the cluster, so it is frozen like any other app.
+        assertEquals(listOf("com.spotify.music", "com.termux"), FreezePlan.candidates(installed, keep))
     }
 
     @Test

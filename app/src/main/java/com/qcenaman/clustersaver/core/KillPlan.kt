@@ -26,11 +26,6 @@ object KillPlan {
     /** What the cluster itself runs on. */
     val CLUSTER = setOf(
         "com.qcenaman.clustersaver",
-        "com.termux",
-        "com.termux.api",
-        "com.termux.boot",
-        "com.termux.widget",
-        "com.termux.x11",
         "moe.shizuku.privileged.api",
     )
 

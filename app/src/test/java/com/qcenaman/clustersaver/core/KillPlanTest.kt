@@ -33,7 +33,7 @@ class KillPlanTest {
         assertEquals(
             listOf(
                 "com.carriez.flutter_hbb", "com.google.android.gms", "com.samsung.android.dialer",
-                "com.sec.bloat", "com.whatsapp",
+                "com.sec.bloat", "com.termux", "com.whatsapp",
             ),
             targets.map { it.name },
         )
