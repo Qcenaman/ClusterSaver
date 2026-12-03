@@ -44,13 +44,19 @@ object Scripts {
           echo @n
         }
         cs_health() {
-          P=@(pgrep -f 'build/bin/[r]pc-server' | head -n1)
+          P=@(pgrep -f '^[^ ]*build/bin/[r]pc-server' | head -n1)
           [ -n "@P" ] || return 1
           echo "CPUS=@(awk '/Cpus_allowed_list/{print @2}' /proc/@P/status)"
           echo "CGROUP=@(tr '\n' ' ' < /proc/@P/cgroup)"
           echo "RSS=@(awk '/VmRSS/{print @2}' /proc/@P/status)"
         }
     """.trimIndent().replace('@', '$')
+
+    /*
+     * pkill/pgrep -f patterns are anchored to the program path at the start of the command line. Termux runs
+     * every script as `bash -c <script>`, and the script text (the pattern and the nohup launch line) is then in
+     * bash's own command line, so an unanchored pattern made the script kill itself.
+     */
 
     fun quote(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
@@ -89,7 +95,7 @@ object Scripts {
             "rpc-start",
             HELPERS + "\n" + """
             termux-wake-lock || true
-            pkill -f 'build/bin/[r]pc-server' || true
+            pkill -f '^[^ ]*build/bin/[r]pc-server' || true
             sleep 1
             ${threadsLine(threads)}
             nohup $BIN/rpc-server -H $bind -p $port -t "${'$'}T" -c > "${'$'}HOME/cs-rpc.log" 2>&1 &
@@ -139,7 +145,7 @@ object Scripts {
         return logged(
             "server-start",
             HELPERS + "\n" + """
-            pkill -f 'build/bin/[l]lama-server' || true
+            pkill -f '^[^ ]*build/bin/[l]lama-server' || true
             sleep 1
             ${threadsLine(threads)}
             OT=""
@@ -160,10 +166,10 @@ object Scripts {
     fun splitInfo(): String =
         "grep -E 'model buffer size|offloaded [0-9]+/[0-9]+ layers' \"\$HOME/cs-server.log\" 2>/dev/null | tail -n 24\necho SPLIT_DONE\n"
 
-    fun stopServer(): String = "pkill -f 'build/bin/[l]lama-server' || true\necho STOPPED\n"
+    fun stopServer(): String = "pkill -f '^[^ ]*build/bin/[l]lama-server' || true\necho STOPPED\n"
 
     fun stopAll(): String =
-        "pkill -f 'build/bin/[l]lama-server' || true\npkill -f 'build/bin/[r]pc-server' || true\ntermux-wake-unlock || true\necho STOPPED\n"
+        "pkill -f '^[^ ]*build/bin/[l]lama-server' || true\npkill -f '^[^ ]*build/bin/[r]pc-server' || true\ntermux-wake-unlock || true\necho STOPPED\n"
 
     fun serverLogTail(): String = "tail -n 25 \"\$HOME/cs-server.log\" 2>/dev/null || echo 'no server log'\n"
 

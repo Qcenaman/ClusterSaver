@@ -26,14 +26,18 @@ class ScriptsTest {
         for (s in scripts) {
             val patterns = killPatterns(s)
             assertTrue("no pkill/pgrep found in: $s", patterns.isNotEmpty())
+            // What pgrep -f sees for the script itself: Termux runs it as bash -c <script>.
+            val ownCommandLine = "/data/data/com.termux/files/usr/bin/bash -c " + s.replace('\n', ' ')
             for (p in patterns) {
-                assertTrue("pattern '$p' would match its own command line", p.contains('['))
-                assertFalse(Regex(p).containsMatchIn("bash -c \"pkill -f '$p'\""))
+                assertFalse("pattern '$p' matches the script's own command line", Regex(p).containsMatchIn(ownCommandLine))
             }
         }
-        assertEquals(listOf("build/bin/[l]lama-server", "build/bin/[r]pc-server"), killPatterns(Scripts.stopAll()))
-        assertTrue(Regex("build/bin/[r]pc-server").containsMatchIn("./build/bin/rpc-server -H 0.0.0.0 -p 50052"))
-        assertTrue(Regex("build/bin/[l]lama-server").containsMatchIn("./build/bin/llama-server -m x.gguf"))
+        val rpc = Regex("^[^ ]*build/bin/[r]pc-server")
+        val llama = Regex("^[^ ]*build/bin/[l]lama-server")
+        assertEquals(listOf(llama.pattern, rpc.pattern), killPatterns(Scripts.stopAll()))
+        val home = "/data/data/com.termux/files/home/llama.cpp/build/bin"
+        assertTrue(rpc.containsMatchIn("$home/rpc-server -H 0.0.0.0 -p 50052 -t 4 -c"))
+        assertTrue(llama.containsMatchIn("$home/llama-server -m x.gguf --rpc 1.2.3.4:50052"))
     }
 
     @Test
