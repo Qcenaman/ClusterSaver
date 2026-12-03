@@ -24,7 +24,8 @@ class FreezePlanTest {
     fun keepRunningOnlyTakesRealPackageNames() {
         val s = FreezePlan.keepRunningScript(listOf("com.termux", "bad; rm -rf /", "com.qcenaman.clustersaver"))
         org.junit.Assert.assertEquals(
-            "am unfreeze --sticky com.termux > /dev/null 2>&1\nam unfreeze --sticky com.qcenaman.clustersaver > /dev/null 2>&1",
+            "am unfreeze --sticky com.termux > /dev/null 2>&1\ndumpsys AutoLaunch -a com.termux > /dev/null 2>&1\n" +
+                "am unfreeze --sticky com.qcenaman.clustersaver > /dev/null 2>&1\ndumpsys AutoLaunch -a com.qcenaman.clustersaver > /dev/null 2>&1",
             s,
         )
     }

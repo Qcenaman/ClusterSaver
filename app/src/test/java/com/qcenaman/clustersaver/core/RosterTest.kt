@@ -66,6 +66,19 @@ class RosterTest {
     }
 
     @Test
+    fun theModelListGoesThereAndBack() {
+        val list = listOf(
+            ModelProfile("Qwen3.6 35B-A3B (Q4)", "https://huggingface.co/b/Q/resolve/main/Qwen_Qwen3.6-35B-A3B-Q4_K_M.gguf", 65536),
+            ModelProfile("Smoke, test", "https://h.co/a/Qwen3-1.7B-Q4_K_M.gguf", 8192),
+        )
+        val (v, back) = Roster.decodeModels(Roster.encodeModels(42, list))!!
+        assertEquals(42L, v)
+        assertEquals(listOf(list[0], list[1].copy(name = "Smoke  test")), back)
+        assertNull(Roster.decodeModels("CSM|1|8192,x,https://h.co/a,b.gguf"))
+        assertNull(Roster.decodeModels("CSM|1|8192,x,http://h.co/a.gguf"))
+    }
+
+    @Test
     fun freshestReportWinsAndForgottenStaysOut() {
         val old = known(fold, "Fold", 48.0, 100, "WORKER_RUNNING")
         var list = Roster.merge(emptyList(), old, emptyMap())

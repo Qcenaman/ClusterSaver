@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
 import com.qcenaman.clustersaver.core.FreezePlan
+import com.qcenaman.clustersaver.core.HoldPlan
 import rikka.shizuku.Shizuku
 
 /** Runs shell commands with ADB-level rights through Shizuku. */
@@ -107,7 +108,10 @@ object Freezer {
         }.getOrDefault(false)
     }
 
-    /** Launcher, keyboard and every app with an accessibility service switched on must never be stopped or frozen. */
+    /**
+     * Launcher, keyboard, every app with an accessibility service switched on, and the app on screen (someone
+     * may be typing in it) must never be stopped or frozen.
+     */
     fun protectedNow(ctx: Context): Set<String> {
         val s = mutableSetOf(ctx.packageName)
         runCatching {
@@ -121,6 +125,10 @@ object Freezer {
                 ?.substringBefore('/')?.let { s += it }
         }
         s += A11yGuard.enabledPackages(ctx)
+        if (ShizukuShell.granted()) {
+            runCatching { HoldPlan.parseForeground(ShizukuShell.exec(HoldPlan.FOREGROUND_SCRIPT).second) }
+                .getOrNull()?.let { s += it }
+        }
         return s
     }
 }

@@ -60,12 +60,11 @@ object Planner {
      * If the size is unknown or the model is a tight fit, every device is used by its usable memory.
      * [hostKeepMb] is taken off the host's own share because llama-server keeps those tensors itself.
      */
-    fun plan(members: List<Member>, modelBytes: Long, hostKeepMb: Long = 0): List<Share> {
-        val caps = select(members)
-            .map { Share(it, if (isLocal(it)) usableMb(it) - hostKeepMb else usableMb(it)) }
-            .filter { it.mb >= MIN_USABLE_MB }
+    fun plan(members: List<Member>, modelBytes: Long, hostKeepMb: Long = 0, useAll: Boolean = false): List<Share> {
+        val caps = capacities(members, hostKeepMb)
         val need = needMb(modelBytes) - hostKeepMb
         if (modelBytes <= 0 || caps.sumOf { it.mb } <= need) return caps
+        if (useAll) return spread(caps, need)
 
         val slowestKnown = caps.map { it.member.speed }.filter { it > 0 }.minOrNull() ?: 1.0
         fun speed(s: Share) = if (s.member.speed > 0) s.member.speed else slowestKnown
@@ -83,6 +82,33 @@ object Planner {
             left -= take
         }
         return out.sortedWith(compareBy({ !isLocal(it.member) }, { it.member.endpoint }))
+    }
+
+    private fun capacities(members: List<Member>, hostKeepMb: Long): List<Share> = select(members)
+        .map { Share(it, if (isLocal(it)) usableMb(it) - hostKeepMb else usableMb(it)) }
+        .filter { it.mb >= MIN_USABLE_MB }
+
+    /**
+     * Every device picked for the run gets a part (Start cluster with the devices ticked by hand), each in
+     * proportion to the room it has, so none is packed to the brim.
+     */
+    private fun spread(caps: List<Share>, need: Long): List<Share> {
+        val room = caps.sumOf { it.mb }.toDouble()
+        return caps.map { Share(it.member, minOf(it.mb, Math.ceil(it.mb * need / room).toLong())) }
+    }
+
+    /**
+     * The split of the last run that loaded this model, when the same devices take part and each still has
+     * room for its part. Keeping it means every worker finds its part saved on its own storage, so nothing
+     * goes over Wi-Fi again. Null when it can't be used.
+     */
+    fun reuse(last: Map<String, Long>, members: List<Member>, modelBytes: Long, hostKeepMb: Long = 0): List<Share>? {
+        if (last.isEmpty() || modelBytes <= 0) return null
+        val caps = capacities(members, hostKeepMb)
+        if (caps.map { it.member.name }.toSet() != last.keys) return null
+        if (last.values.sum() < needMb(modelBytes) - hostKeepMb) return null
+        val shares = caps.map { Share(it.member, last.getValue(it.member.name)) }
+        return if (shares.zip(caps).all { (s, c) -> s.mb <= c.mb }) shares else null
     }
 
     /** Workers in the current run that left, went quiet or vanished. The host's own device is never "lost". */

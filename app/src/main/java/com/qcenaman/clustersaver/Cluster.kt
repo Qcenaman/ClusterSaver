@@ -82,6 +82,11 @@ object Cluster {
     @Volatile private var shares: List<Share> = emptyList()
     /** Host started by Start cluster: the device IDs of the workers that were picked (null = any worker heard). */
     @Volatile private var planned: Set<String>? = null
+    @Volatile private var pendingSplit: Pair<String, Map<String, Long>>? = null
+
+    /** Already running in this part of this cluster: a second Start cluster for the same thing changes nothing. */
+    fun runningAs(r: Role, modelUrl: String?, workers: Set<String>?): Boolean =
+        busy && role == r && (r == Role.WORKER || (model?.url == modelUrl && planned == workers))
 
     /** Host: how the model is spread over the devices, as text bars. */
     @Volatile var splitText = ""
@@ -103,10 +108,23 @@ object Cluster {
                 if (ShizukuShell.granted()) runCatching { ShizukuShell.exec(Scripts.LOGGING_ON) }
                 notifyUi()
             }.apply { isDaemon = true; start() }
+            // First thing on the work queue, before any start: undo what a run that ended in a crash or a
+            // force-close left behind (servers still holding memory, frozen apps).
+            io.execute { cleanUpLeftovers() }
         }
     }
 
     val busy: Boolean get() = state != State.IDLE && state != State.FAILED
+
+    private fun cleanUpLeftovers() {
+        // Shizuku's connection arrives a moment after the app starts.
+        repeat(20) { if (!ShizukuShell.granted()) Thread.sleep(500) }
+        if (busy || KillAll.active || !ShizukuShell.granted()) return
+        runCatching { ShizukuShell.exec(Scripts.stopAll()) }
+        val unfrozen = KillAll.unfreeze(app)
+        if (unfrozen > 0) log("Switched $unfrozen apps back on that the last run left frozen")
+        if (Prefs.frozen(app).isNotEmpty()) restoreApps()
+    }
 
     fun log(msg: String) {
         val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
@@ -532,8 +550,13 @@ object Cluster {
         val m = model ?: return fail("No model selected")
         val cfg = Prefs.config(app)
         val usable = Planner.select(currentMembers())
-        val shares = Planner.plan(usable, modelBytes, Planner.hostKeepMb(modelBytes))
+        val keep = Planner.hostKeepMb(modelBytes)
+        val same = Planner.reuse(Prefs.lastSplit(app, m.file), usable, modelBytes, keep)
+        // Picked by hand (Start cluster): every ticked worker gets a part.
+        val shares = same ?: Planner.plan(usable, modelBytes, keep, useAll = planned != null)
         if (shares.isEmpty()) return fail("No device has enough free memory")
+        if (same != null) log("Same split as the last run, so each worker loads its saved part instead of getting it over Wi-Fi")
+        pendingSplit = m.file to shares.associate { it.member.name to it.mb }
         val leftOut = usable.size - shares.size
         log("Using ${shares.size} device(s): " +
             shares.joinToString { "${it.member.name} ${it.mb} MB (${gbps(it.member.speed)})" } +
@@ -623,6 +646,8 @@ object Cluster {
                 restarts = 0
                 main.post {
                     set(State.SERVING)
+                    // Kept only once it really loaded, so a split that failed isn't tried again.
+                    pendingSplit?.let { (file, split) -> Prefs.setLastSplit(app, file, split) }
                     log("Model loaded. Chat at ${serverUrl()}")
                     ShellRunner.run("split", Scripts.splitInfo())
                 }

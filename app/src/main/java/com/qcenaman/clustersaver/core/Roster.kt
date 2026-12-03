@@ -57,6 +57,7 @@ object Roster {
     const val GO = "CSG"
     const val STOP = "CSX"
     const val FORGET = "CSF"
+    const val MODELS = "CSM"
     const val ONLINE_MS = 15_000L
     /** Start and stop orders older than this (or this far in the future) are ignored. */
     const val ORDER_MAX_AGE_MS = 300_000L
@@ -174,6 +175,28 @@ object Roster {
         val p = text.trim().split("|")
         if (p.size != 3 || p[0] != FORGET || !validId(p[1])) return null
         return p[2].toLongOrNull()?.let { p[1] to it }
+    }
+
+    // ---- the model list, the same on every device ----
+
+    private fun safeUrl(url: String): Boolean =
+        url.startsWith("https://") && url.none { it.isWhitespace() || it == '|' || it == ';' || it == ',' } &&
+            Scripts.isValidModelFile(Scripts.fileFromUrl(url))
+
+    fun encodeModels(version: Long, list: List<ModelProfile>): String = "$MODELS|$version|" +
+        list.filter { safeUrl(it.url) }.joinToString(";") { "${it.ctx},${clean(it.name)},${it.url}" }
+
+    fun decodeModels(text: String): Pair<Long, List<ModelProfile>>? {
+        val p = text.trim().split("|", limit = 3)
+        if (p.size != 3 || p[0] != MODELS) return null
+        val version = p[1].toLongOrNull() ?: return null
+        val list = p[2].split(";").mapNotNull { e ->
+            val f = e.split(",", limit = 3)
+            if (f.size != 3 || !safeUrl(f[2])) return@mapNotNull null
+            val ctx = f[0].toIntOrNull() ?: return@mapNotNull null
+            ModelProfile(clean(f[1]).ifEmpty { "Model" }, f[2], ChatApi.clampCtx(ctx))
+        }
+        return if (list.isEmpty()) null else version to list
     }
 
     // ---- the list itself ----

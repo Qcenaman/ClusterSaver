@@ -35,10 +35,15 @@ object FreezePlan {
      * Some phones (Red Magic) freeze background apps while the screen is off, foreground service or not,
      * which would stop this app in the middle of a run. This keeps the given apps unfrozen
      * for as long as their process lives. Older Android has no such command and just prints an error.
+     * Red Magic (ZTE) also blocks apps from being started in the background unless they are on its
+     * auto-launch list, so Start cluster from another device couldn't wake this app; other phones have no
+     * AutoLaunch service and just print an error.
      */
     fun keepRunningScript(packages: List<String>): String =
         packages.filter { isValidPackage(it) }
-            .joinToString("\n") { "am unfreeze --sticky $it > /dev/null 2>&1" }
+            .joinToString("\n") {
+                "am unfreeze --sticky $it > /dev/null 2>&1\ndumpsys AutoLaunch -a $it > /dev/null 2>&1"
+            }
 
     fun freezeScript(packages: List<String>, userId: Int): String =
         packages.filter { isValidPackage(it) }

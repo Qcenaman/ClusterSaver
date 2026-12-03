@@ -165,6 +165,8 @@ class ClusterService : Service() {
                     if (lan) Roster.decodeGo(text)?.let { Devices.onGo(it) }
                 } else if (text.startsWith(Roster.STOP + "|")) {
                     if (lan) Roster.decodeStop(text)?.let { Devices.onStop(it) }
+                } else if (text.startsWith(Roster.MODELS + "|")) {
+                    if (lan) Roster.decodeModels(text)?.let { (v, list) -> Devices.onModels(v, list) }
                 } else if (text.startsWith(Roster.FORGET + "|")) {
                     if (lan) Roster.decodeForget(text)?.let { (id, stamp) -> Devices.onForget(id, stamp) }
                 } else if (text.startsWith(HostPick.REQUEST)) {

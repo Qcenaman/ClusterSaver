@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 object Devices {
     private const val LIST_EVERY = 5 // ticks of 3 s
     private const val SAVE_EVERY = 20 // one minute
+    private const val STOP_WAIT_MS = 120_000L
 
     @Volatile var known: List<Known> = emptyList()
         private set
@@ -32,6 +33,7 @@ object Devices {
     @Volatile private var lastStop = 0L
     @Volatile private var lastSig = ""
     @Volatile private var ticks = 0
+    @Volatile private var modelsSent = -1L
     private lateinit var app: Context
     private val main = Handler(Looper.getMainLooper())
     private val out = Executors.newSingleThreadExecutor()
@@ -73,9 +75,12 @@ object Devices {
             Discovery.sendText(Roster.encodePresence(me, plan.version))
         }
         val n = ++ticks
-        if (n % LIST_EVERY == 0) {
+        val models = Prefs.profilesVersion(app)
+        if (n % LIST_EVERY == 0 || models != modelsSent) {
             sendAll(Roster.encodeList(known))
             if (plan.version > 0) sendAll(Roster.encodePlan(plan))
+            if (models > 0) sendAll(Roster.encodeModels(models, Prefs.profiles(app)))
+            modelsSent = models
         }
         if (n % SAVE_EVERY == 0) save()
         changed()
@@ -111,6 +116,21 @@ object Devices {
         }
         save()
         changed()
+    }
+
+    /** The model list from another device: the most recently changed list is the one every device keeps. */
+    fun onModels(version: Long, list: List<ModelProfile>) {
+        if (!ready || list.isEmpty()) return
+        synchronized(this) {
+            if (version <= Prefs.profilesVersion(app)) return
+            val old = Prefs.profiles(app)
+            val selected = old.getOrNull(Prefs.selectedProfile(app))
+            Prefs.saveProfiles(app, list, version)
+            modelsSent = version
+            val i = list.indexOfFirst { it.url == selected?.url || it.name == selected?.name }
+            Prefs.setSelectedProfile(app, if (i >= 0) i else 0)
+        }
+        Cluster.configChanged()
     }
 
     fun onForget(id: String, stamp: Long) {
@@ -220,11 +240,22 @@ object Devices {
     /** Kill all here first, then start in the part this device was given (the host waits for its workers). */
     private fun takePart(g: Go, host: Boolean) {
         val role = if (host) Role.HOST else Role.WORKER
+        // Start pressed twice, or on two devices: already doing exactly this, so nothing is restarted.
+        if (Cluster.runningAs(role, g.profile.url, if (host) g.plan.workerIds else null)) {
+            Cluster.log("Already running as ${role.name.lowercase()} in this cluster")
+            if (!KillAll.active) KillAll.start(app)
+            return
+        }
         if (Cluster.busy) {
             Cluster.log("New cluster start: stopping what runs here first")
             main.post { Cluster.stop() }
-            val until = System.currentTimeMillis() + 30_000
+            // The stop waits for whatever start is still under way here, so give it time.
+            val until = System.currentTimeMillis() + STOP_WAIT_MS
             while (Cluster.state != Cluster.State.IDLE && System.currentTimeMillis() < until) Thread.sleep(500)
+            if (Cluster.state != Cluster.State.IDLE) {
+                Cluster.log("Couldn't stop the previous run here; press Stop cluster, then Start cluster again")
+                return
+            }
         }
         val cfg = Prefs.config(app)
         if (cfg.role != role) {

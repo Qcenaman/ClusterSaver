@@ -91,11 +91,14 @@ object Prefs {
         }.getOrElse { ModelProfile.DEFAULTS.toMutableList() }
     }
 
-    fun saveProfiles(ctx: Context, list: List<ModelProfile>) {
+    /** [version] is when the list was last changed on any device: the newest list is shared with every device. */
+    fun saveProfiles(ctx: Context, list: List<ModelProfile>, version: Long = System.currentTimeMillis()) {
         val a = JSONArray()
         list.forEach { a.put(JSONObject().put("name", it.name).put("url", it.url).put("ctx", it.ctx)) }
-        sp(ctx).edit().putString("profiles", a.toString()).apply()
+        sp(ctx).edit().putString("profiles", a.toString()).putLong("profilesVersion", version).apply()
     }
+
+    fun profilesVersion(ctx: Context): Long = sp(ctx).getLong("profilesVersion", 0L)
 
     fun selectedProfile(ctx: Context): Int = sp(ctx).getInt("selectedProfile", 0)
     fun setSelectedProfile(ctx: Context, i: Int) = sp(ctx).edit().putInt("selectedProfile", i).apply()
@@ -119,6 +122,24 @@ object Prefs {
     fun setPlan(ctx: Context, v: String) = sp(ctx).edit().putString("plan", v).apply()
     fun forgotten(ctx: Context): String = sp(ctx).getString("forgotten", "") ?: ""
     fun setForgotten(ctx: Context, v: String) = sp(ctx).edit().putString("forgotten", v).apply()
+
+    /** Apps Kill all froze (disabled) because they kept coming back; switched back on by Restore. */
+    fun disabled(ctx: Context): Set<String> = sp(ctx).getStringSet("disabled", emptySet())!!.toSet()
+    fun setDisabled(ctx: Context, s: Set<String>) = sp(ctx).edit().putStringSet("disabled", s).commit()
+
+    /** Host: the split of the last run that loaded [file] (device name to MB). */
+    fun lastSplit(ctx: Context, file: String): Map<String, Long> = runCatching {
+        val o = JSONObject(sp(ctx).getString("lastSplit", "{}")!!)
+        if (o.optString("file") != file) return emptyMap()
+        val s = o.getJSONObject("shares")
+        s.keys().asSequence().associateWith { s.getLong(it) }
+    }.getOrDefault(emptyMap())
+
+    fun setLastSplit(ctx: Context, file: String, shares: Map<String, Long>) {
+        val s = JSONObject()
+        shares.forEach { (k, v) -> s.put(k, v) }
+        sp(ctx).edit().putString("lastSplit", JSONObject().put("file", file).put("shares", s).toString()).apply()
+    }
 
     fun frozen(ctx: Context): Set<String> = sp(ctx).getStringSet("frozen", emptySet())!!.toSet()
     fun setFrozen(ctx: Context, s: Set<String>) = sp(ctx).edit().putStringSet("frozen", s).commit()

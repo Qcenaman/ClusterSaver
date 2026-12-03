@@ -323,9 +323,14 @@ class MainActivity : Activity() {
         root.addView(header("Free memory"))
         killTv = TextView(this)
         root.addView(killTv)
-        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. RustDesk is stopped too. Tailscale, MobileTokenSaver, Claude, XGesture, Nova and every accessibility service stay, so the phone can still be reached and its gestures keep working. Nothing is disabled: Restore or a reboot ends it."))
+        root.addView(label("Kill all stops every app that isn't needed for the shared model. RustDesk is stopped too. Tailscale, MobileTokenSaver, Claude, XGesture, Nova, every accessibility service and the app on screen stay. Apps that keep coming back are frozen for the run instead of being stopped over and over. Restore switches everything back on (and so does the next start of ClusterSaver if it was closed mid-run)."))
         root.addView(button("Kill all") { KillAll.start(this); refresh() })
-        root.addView(button("Restore") { KillAll.stop(this); Cluster.restoreApps(); refresh() })
+        root.addView(button("Restore") {
+            KillAll.stop(this)
+            // Off the screen's thread: putting hundreds of apps back takes a while (it froze the app before).
+            Thread { Cluster.restoreApps(); runOnUiThread { refresh() } }.start()
+            refresh()
+        })
 
         root.addView(header("Log"))
         logTv = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 11f; setTextIsSelectable(true) }
