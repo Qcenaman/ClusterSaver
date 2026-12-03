@@ -167,6 +167,10 @@ object Cluster {
         // Picked as host: check, while the workers are listening, whether one of them would host better.
         if (role == Role.HOST) compare()
         io.execute {
+            // Measured first, before the freezer is busy, and never below this device's best so far.
+            Bench.remember(Prefs.bestGbps(app))
+            val speed = Bench.fresh()
+            Prefs.setBestGbps(app, speed)
             if (cfg.freeze) {
                 val n = runCatching { Freezer.freeze(app, cfg) }.getOrElse { log("Freezing failed: ${it.message}"); 0 }
                 if (n > 0) log("Froze $n apps")
@@ -176,7 +180,7 @@ object Cluster {
                 main.post { fail("llama.cpp isn't installed on this device and couldn't be installed") }
                 return@execute
             }
-            log("Free memory: ${Net.freeMb(app)} of ${Net.totalMb(app)} MB, memory speed ${gbps(Bench.fresh())}")
+            log("Free memory: ${Net.freeMb(app)} of ${Net.totalMb(app)} MB, memory speed ${gbps(speed)}")
             val host = role == Role.HOST
             val script = Scripts.startRpc(if (host) "127.0.0.1" else "0.0.0.0", cfg.rpcPort, cfg.threads)
             main.post {

@@ -35,13 +35,17 @@ class PlannerTest {
     }
 
     @Test
-    fun fastestDevicesAreFilledFirstAndTheRestLeftOut() {
-        val tab = Member("127.0.0.1:50052", "Tab", 10_000, 100, 20.0)
-        val fast = Member("192.168.1.20:50052", "S24", 9_000, 100, 30.0)
-        val slow = Member("192.168.1.21:50052", "Flip", 6_000, 100, 10.0)
-        // 8 GB of weights need 9523 MB: the S24 takes its full 7976, the tablet the rest, the Flip nothing.
-        val plan = Planner.plan(listOf(slow, tab, fast), 8 * gb)
-        assertEquals(listOf("Tab" to 1_547L, "S24" to 7_976L), plan.map { it.member.name to it.mb })
+    fun hostIsFilledFirstThenTheFastestWorkersAndTheRestLeftOut() {
+        // The host measured slowest on purpose: it still comes first, its layers cost no Wi-Fi hop.
+        val host = Member("127.0.0.1:50052", "Red Magic", 6_000, 100, 20.0)
+        val fast = Member("192.168.1.20:50052", "Fold", 9_000, 100, 40.0)
+        val slow = Member("192.168.1.21:50052", "Flip", 9_000, 100, 10.0)
+        // 8 GB of weights need 9523 MB: the host takes its full 4976, the faster Fold the rest, the Flip nothing.
+        val plan = Planner.plan(listOf(slow, host, fast), 8 * gb)
+        assertEquals(listOf("Red Magic" to 4_976L, "Fold" to 4_547L), plan.map { it.member.name to it.mb })
+        // With a big enough host, the workers aren't needed at all.
+        val bigHost = host.copy(freeMb = 12_000)
+        assertEquals(listOf("Red Magic" to 9_523L), Planner.plan(listOf(slow, bigHost, fast), 8 * gb).map { it.member.name to it.mb })
     }
 
     @Test

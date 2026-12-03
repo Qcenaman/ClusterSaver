@@ -100,6 +100,10 @@ object Prefs {
     fun selectedProfile(ctx: Context): Int = sp(ctx).getInt("selectedProfile", 0)
     fun setSelectedProfile(ctx: Context, i: Int) = sp(ctx).edit().putInt("selectedProfile", i).apply()
 
+    /** The best memory speed this device has measured (GB/s). A test run while the phone is busy can't lower it. */
+    fun bestGbps(ctx: Context): Double = sp(ctx).getFloat("bestGbps", 0f).toDouble()
+    fun setBestGbps(ctx: Context, v: Double) = sp(ctx).edit().putFloat("bestGbps", v.toFloat()).apply()
+
     /** Chat: the model server's address typed by hand; empty = found by itself. */
     fun chatUrl(ctx: Context): String = sp(ctx).getString("chatUrl", "") ?: ""
     fun setChatUrl(ctx: Context, v: String) = sp(ctx).edit().putString("chatUrl", v).apply()

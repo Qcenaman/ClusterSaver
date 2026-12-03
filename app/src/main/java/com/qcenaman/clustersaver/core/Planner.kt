@@ -46,8 +46,8 @@ object Planner {
     fun fits(members: List<Member>, modelBytes: Long): Boolean = totalUsableMb(members) >= needMb(modelBytes)
 
     /**
-     * Who holds how much. Devices take turns on every token, so the fastest ones are filled first, up to
-     * their usable memory, and devices that aren't needed are left out (one less Wi-Fi hop each).
+     * Who holds how much. The host is filled first: its layers cost no Wi-Fi hop at all. Then the workers,
+     * fastest first, up to their usable memory; workers that aren't needed are left out (one less hop each).
      * If the size is unknown or the model is a tight fit, every device is used by its usable memory.
      * [hostKeepMb] is taken off the host's own share because llama-server keeps those tensors itself.
      */
@@ -61,7 +61,7 @@ object Planner {
         val slowestKnown = caps.map { it.member.speed }.filter { it > 0 }.minOrNull() ?: 1.0
         fun speed(s: Share) = if (s.member.speed > 0) s.member.speed else slowestKnown
         val fastestFirst = caps.sortedWith(
-            compareByDescending<Share> { speed(it) }.thenBy { !isLocal(it.member) }.thenBy { it.member.endpoint }
+            compareBy<Share> { !isLocal(it.member) }.thenByDescending { speed(it) }.thenBy { it.member.endpoint }
         )
         val out = mutableListOf<Share>()
         var left = need

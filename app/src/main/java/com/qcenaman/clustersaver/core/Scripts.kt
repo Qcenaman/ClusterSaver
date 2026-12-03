@@ -204,9 +204,9 @@ object Scripts {
     }
 
     /** Memory speed measured by the app's own code running as shell on the big cores ([apk] is the app's APK). */
-    fun bench(apk: String, runs: Int = 3): String {
+    fun bench(apk: String, runs: Int = 5): String {
         require(APK.matches(apk)) { "bad apk path" }
-        require(runs in 1..5)
+        require(runs in 1..7)
         return HELPERS + "\n" + sh(
             """
             cs_fast

@@ -44,11 +44,20 @@ object Bench {
         return cached
     }
 
-    /** Measures again (best of [runs]) instead of using the value kept from the app's start. */
-    fun fresh(runs: Int = 3): Double {
-        val b = best(runs)
-        if (b > 0) cached = b
-        return b
+    /**
+     * Measures again (best of [runs]) and returns the best speed known for this device: a test that ran while
+     * the phone was busy (Kill all, the freezer, another test) can't push a fast device down the ranking.
+     * One test at a time, so two callers never slow each other down.
+     */
+    @Synchronized
+    fun fresh(runs: Int = 5): Double {
+        remember(best(runs))
+        return cached
+    }
+
+    /** Keeps [gbps] if it beats what is known (for the best result saved from earlier runs). */
+    fun remember(gbps: Double) {
+        if (gbps > cached) cached = gbps
     }
 
     /**
@@ -67,10 +76,10 @@ object Bench {
         return (1..runs).maxOf { runCatching { measure(fastCores()) }.getOrDefault(0.0) }
     }
 
-    /** Reads 64 MB with [n] threads; returns GB/s. */
+    /** Reads 128 MB with [n] threads; returns GB/s. */
     fun measure(n: Int): Double {
         val threads = n.coerceIn(1, 16)
-        val per = (64 shl 20) / 8 / threads
+        val per = (128 shl 20) / 8 / threads
         val data = Array(threads) { LongArray(per) { 1L } }
         val sums = LongArray(threads)
         val passes = 4
@@ -101,7 +110,7 @@ object BenchMain {
     @JvmStatic
     fun main(args: Array<String>) {
         val n = args.getOrNull(0)?.toIntOrNull() ?: Bench.fastCores()
-        val runs = (args.getOrNull(1)?.toIntOrNull() ?: 3).coerceIn(1, 5)
+        val runs = (args.getOrNull(1)?.toIntOrNull() ?: 5).coerceIn(1, 7)
         val best = (1..runs).maxOf { runCatching { Bench.measure(n) }.getOrDefault(0.0) }
         println("GBPS=$best")
     }
