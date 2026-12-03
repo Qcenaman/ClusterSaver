@@ -17,6 +17,9 @@ object KillPlan {
      */
     val REMOTE_ACCESS = setOf("com.tailscale.ipn", "com.qcenaman.mobiletokensaver")
 
+    /** Kept so Claude stays open on the device while the cluster runs. */
+    val ASSISTANT = setOf("com.anthropic.claude")
+
     /** What the cluster itself runs on. */
     val CLUSTER = setOf(
         "com.qcenaman.clustersaver",
@@ -60,7 +63,7 @@ object KillPlan {
      */
     fun targets(user: List<Pkg>, system: List<Pkg>, killable: Set<String>, keep: Set<String>): List<Pkg> =
         (user + system.filter { (it.name in killable || it.name in EXTRA) && !isOverlay(it.name) })
-            .filter { it.name !in REMOTE_ACCESS && it.name !in CLUSTER && it.name !in keep }
+            .filter { it.name !in REMOTE_ACCESS && it.name !in ASSISTANT && it.name !in CLUSTER && it.name !in keep }
             .distinctBy { it.name }
             .sortedBy { it.name }
 

@@ -11,6 +11,8 @@ object FreezePlan {
         "moe.shizuku.privileged.api",
         "com.catchingnow.icebox",
         "com.anthropic.claude",
+        "com.qcenaman.mobiletokensaver",
+        "com.tailscale.ipn",
     )
     val DEFAULT_KEEP = listOf("com.whatsapp", "com.whatsapp.w4b")
 

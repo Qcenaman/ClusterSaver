@@ -213,7 +213,7 @@ class MainActivity : Activity() {
         root.addView(header("Free memory"))
         killTv = TextView(this)
         root.addView(killTv)
-        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. RustDesk is stopped too; only Tailscale and MobileTokenSaver stay, so the phone can still be reached. Nothing is disabled: Restore or a reboot ends it."))
+        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. RustDesk is stopped too; only Tailscale, MobileTokenSaver and Claude stay, so the phone can still be reached. Nothing is disabled: Restore or a reboot ends it."))
         root.addView(button("Kill all") { KillAll.start(this); refresh() })
         root.addView(button("Restore") { KillAll.stop(this); Cluster.restoreApps(); refresh() })
 

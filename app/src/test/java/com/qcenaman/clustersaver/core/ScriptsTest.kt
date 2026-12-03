@@ -9,6 +9,33 @@ import org.junit.Test
 class ScriptsTest {
     private val endpoints = listOf("127.0.0.1:50052", "192.168.1.20:50052")
 
+    /** Every pkill/pgrep -f pattern in [script]. */
+    private fun killPatterns(script: String): List<String> =
+        Regex("p(?:kill|grep) -f '([^']*)'").findAll(script).map { it.groupValues[1] }.toList()
+
+    @Test
+    fun processPatternsNeverMatchTheScriptsOwnCommandLine() {
+        // A plain 'build/bin/rpc-server' also matches the "bash -c" running the script, so pkill killed itself.
+        val scripts = listOf(
+            Scripts.health(),
+            Scripts.startRpc("0.0.0.0", 50052, 4),
+            Scripts.startServer("m.gguf", endpoints, listOf(1, 1), 4096, 4),
+            Scripts.stopServer(),
+            Scripts.stopAll(),
+        )
+        for (s in scripts) {
+            val patterns = killPatterns(s)
+            assertTrue("no pkill/pgrep found in: $s", patterns.isNotEmpty())
+            for (p in patterns) {
+                assertTrue("pattern '$p' would match its own command line", p.contains('['))
+                assertFalse(Regex(p).containsMatchIn("bash -c \"pkill -f '$p'\""))
+            }
+        }
+        assertEquals(listOf("build/bin/[l]lama-server", "build/bin/[r]pc-server"), killPatterns(Scripts.stopAll()))
+        assertTrue(Regex("build/bin/[r]pc-server").containsMatchIn("./build/bin/rpc-server -H 0.0.0.0 -p 50052"))
+        assertTrue(Regex("build/bin/[l]lama-server").containsMatchIn("./build/bin/llama-server -m x.gguf"))
+    }
+
     @Test
     fun serverCommandHasSplitAndRpc() {
         val s = Scripts.startServer("Qwen3-14B-Q4_K_M.gguf", endpoints, listOf(8976, 3585), 4096, 4)
