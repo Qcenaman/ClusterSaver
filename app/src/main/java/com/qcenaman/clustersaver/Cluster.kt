@@ -172,7 +172,7 @@ object Cluster {
                 main.post { fail("llama.cpp isn't installed on this device and couldn't be installed") }
                 return@execute
             }
-            log("Free memory: ${Net.freeMb(app)} of ${Net.totalMb(app)} MB, memory speed ${gbps(Bench.memGbps())}")
+            log("Free memory: ${Net.freeMb(app)} of ${Net.totalMb(app)} MB, memory speed ${gbps(Bench.fresh())}")
             val host = role == Role.HOST
             val script = Scripts.startRpc(if (host) "127.0.0.1" else "0.0.0.0", cfg.rpcPort, cfg.threads)
             main.post {
