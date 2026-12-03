@@ -58,9 +58,11 @@ object Bench {
     private fun best(runs: Int): Double {
         val apk = apkPath
         if (apk != null && ShizukuShell.granted()) {
-            val out = runCatching { ShizukuShell.exec(Scripts.bench(apk, runs)).second }.getOrNull()
-            val v = out?.let { Scripts.parseValue(it, "GBPS") }?.toDoubleOrNull()
+            val out = runCatching { ShizukuShell.exec(Scripts.bench(apk, runs)).second }
+                .getOrElse { "error: ${it.message}" }
+            val v = Scripts.parseValue(out, "GBPS")?.toDoubleOrNull()
             if (v != null && v > 0) return v
+            Cluster.log("Memory test as shell failed, measuring inside the app instead (slower): " + out.trim().takeLast(200))
         }
         return (1..runs).maxOf { runCatching { measure(fastCores()) }.getOrDefault(0.0) }
     }

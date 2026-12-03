@@ -89,8 +89,10 @@ class ScriptsTest {
 
     @Test
     fun benchRunsTheAppsOwnCodeAsShell() {
-        val s = Scripts.bench("/data/app/x/base.apk")
-        assertTrue(s.contains("\$TS app_process -Djava.class.path='/data/app/x/base.apk' /system/bin com.qcenaman.clustersaver.BenchMain \$CS_N 3"))
+        // A real install path from the tablet: the folder names contain ~~ and ==.
+        val apk = "/data/app/~~16oPlcTX68zt7Gt_J2Pk_A==/com.qcenaman.clustersaver-nRmHsEOL7kNumlpJqlLoig==/base.apk"
+        val s = Scripts.bench(apk)
+        assertTrue(s.contains("\$TS app_process -Djava.class.path='$apk' /system/bin com.qcenaman.clustersaver.BenchMain \$CS_N 3"))
     }
 
     @Test

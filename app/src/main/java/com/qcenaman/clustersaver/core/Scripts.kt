@@ -40,6 +40,8 @@ object Scripts {
 
     private val FILE = Regex("^[A-Za-z0-9._-]+\\.gguf$")
     private val PATH = Regex("^/[A-Za-z0-9._/-]+$")
+    /** Android installs apps in folders like /data/app/~~Xy==/pkg-Ab==/base.apk, so ~ = + are allowed here. */
+    private val APK = Regex("^/[A-Za-z0-9._/~=+-]+\\.apk$")
     private val ENDPOINT = Regex("^\\d{1,3}(\\.\\d{1,3}){3}:\\d{1,5}$")
     private val BIND = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
@@ -203,7 +205,7 @@ object Scripts {
 
     /** Memory speed measured by the app's own code running as shell on the big cores ([apk] is the app's APK). */
     fun bench(apk: String, runs: Int = 3): String {
-        require(PATH.matches(apk)) { "bad apk path" }
+        require(APK.matches(apk)) { "bad apk path" }
         require(runs in 1..5)
         return HELPERS + "\n" + sh(
             """
