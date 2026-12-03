@@ -64,8 +64,7 @@ object KillAll {
         active = false
         if (Cluster.state == Cluster.State.IDLE) A11yGuard.clear()
         Cluster.log("Kill all OFF. Apps start again when opened; messaging apps stay quiet until you open them once.")
-        if (Cluster.state == Cluster.State.IDLE) ClusterService.stop(ctx.applicationContext)
-        else ClusterService.update(ctx.applicationContext)
+        ClusterService.update(ctx.applicationContext)
     }
 
     /** Called by the service every 10 s: stop whatever came back. */

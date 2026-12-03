@@ -112,6 +112,14 @@ object Prefs {
     fun chatTab(ctx: Context): Boolean = sp(ctx).getBoolean("chatTab", false)
     fun setChatTab(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("chatTab", v).apply()
 
+    /** Every device seen on the Wi-Fi, the host/worker plan and the forgotten devices, in their wire format. */
+    fun roster(ctx: Context): String = sp(ctx).getString("roster", "") ?: ""
+    fun setRoster(ctx: Context, v: String) = sp(ctx).edit().putString("roster", v).apply()
+    fun plan(ctx: Context): String = sp(ctx).getString("plan", "") ?: ""
+    fun setPlan(ctx: Context, v: String) = sp(ctx).edit().putString("plan", v).apply()
+    fun forgotten(ctx: Context): String = sp(ctx).getString("forgotten", "") ?: ""
+    fun setForgotten(ctx: Context, v: String) = sp(ctx).edit().putString("forgotten", v).apply()
+
     fun frozen(ctx: Context): Set<String> = sp(ctx).getStringSet("frozen", emptySet())!!.toSet()
     fun setFrozen(ctx: Context, s: Set<String>) = sp(ctx).edit().putStringSet("frozen", s).commit()
 

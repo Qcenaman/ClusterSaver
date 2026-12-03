@@ -44,6 +44,7 @@ object Cluster {
     private const val MAX_RESTARTS = 3
     private const val HOST_FRESH_MS = 15_000L
     private const val HEALTH_EVERY_TICKS = 12 // one minute
+    private const val AWAIT_WORKERS_MS = 180_000L
 
     @Volatile var state = State.IDLE
         private set
@@ -79,6 +80,8 @@ object Cluster {
     @Volatile private var ticks = 0
     @Volatile private var throttled = false
     @Volatile private var shares: List<Share> = emptyList()
+    /** Host started by Start cluster: the device IDs of the workers that were picked (null = any worker heard). */
+    @Volatile private var planned: Set<String>? = null
 
     /** Host: how the model is spread over the devices, as text bars. */
     @Volatile var splitText = ""
@@ -143,7 +146,7 @@ object Cluster {
         }
     }
 
-    fun start(profile: ModelProfile?) {
+    fun start(profile: ModelProfile?, workers: Set<String>? = null) {
         if (busy) return
         val cfg = Prefs.config(app)
         role = cfg.role
@@ -167,10 +170,11 @@ object Cluster {
         splitText = ""
         heldMb = 0
         activeEndpoints = emptyList()
+        planned = if (role == Role.HOST) workers else null
         set(State.STARTING)
         ClusterService.start(app)
-        // Picked as host: check, while the workers are listening, whether one of them would host better.
-        if (role == Role.HOST) compare()
+        // Picked as host by hand: check, while the workers are listening, whether one of them would host better.
+        if (role == Role.HOST && workers == null) compare()
         io.execute {
             // Measured first, before the freezer is busy, and never below this device's best so far.
             Bench.remember(Prefs.bestGbps(app))
@@ -211,7 +215,7 @@ object Cluster {
             main.post {
                 set(State.IDLE)
                 log("Stopped")
-                if (KillAll.active) ClusterService.update(app) else ClusterService.stop(app)
+                ClusterService.update(app)
             }
         }
     }
@@ -295,7 +299,7 @@ object Cluster {
             betterHostNotice = "${better.name} looks better for hosting than this device:\n\n" +
                 HostPick.table(benchCards.values, ownId) + "\n\nYou can keep this device as host; this is only a hint."
         }
-        if (state == State.IDLE && !KillAll.active) ClusterService.stop(app) else ClusterService.update(app)
+        ClusterService.update(app)
         notifyUi()
     }
 
@@ -458,7 +462,8 @@ object Cluster {
         if (!::app.isInitialized || role != Role.HOST || !busy) return emptyList()
         val local = Net.localIp()
         val active = activeEndpoints.map { it.substringBefore(':') }.toSet()
-        return (paired.map { it.ip } + peers.values.map { it.ann.ip })
+        val picked = planned.orEmpty().mapNotNull { Devices.ipOf(it) }
+        return (paired.map { it.ip } + peers.values.map { it.ann.ip } + picked)
             .distinct()
             .filter { it != local }
             .map { it to (it in active) }
@@ -470,8 +475,10 @@ object Cluster {
         val cfg = Prefs.config(app)
         val now = System.currentTimeMillis()
         val local = Member("127.0.0.1:${cfg.rpcPort}", "${cfg.name} (host)", Net.freeMb(app), cfg.sharePct, Bench.lastGbps)
+        val only = planned
         val others = peers.values
             .filter { it.ann.ready && !it.ann.leaving && now - it.lastSeenMs < PEER_TIMEOUT_MS }
+            .filter { only == null || it.ann.id in only }
             .map { Member(it.ann.endpoint, it.ann.name, it.ann.freeMb, it.ann.sharePct, it.ann.speed) }
         return listOf(local) + others
     }
@@ -483,6 +490,7 @@ object Cluster {
             log("${m.file} isn't in Download: downloading it…")
             if (Models.download(app, m.url, m.file)) found = Models.locate(app, m.file)
         }
+        if (found != null) planned?.let { awaitWorkers(it) }
         main.post {
             if (state != State.PREPARING_MODEL) return@post
             if (found == null) return@post fail("Model ${m.file} not found and couldn't be downloaded")
@@ -490,6 +498,33 @@ object Cluster {
             modelBytes = found.second
             log("Model ready: ${found.first} (${found.second / 1_048_576} MB)")
             launch()
+        }
+    }
+
+    /** Host started by Start cluster: wait until every picked worker is up before splitting the model. */
+    private fun awaitWorkers(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val until = System.currentTimeMillis() + AWAIT_WORKERS_MS
+        var noted = ""
+        while (state == State.PREPARING_MODEL) {
+            val now = System.currentTimeMillis()
+            val missing = ids.filter { id ->
+                peers[id]?.let { it.ann.ready && !it.ann.leaving && now - it.lastSeenMs < PEER_TIMEOUT_MS } != true
+            }
+            if (missing.isEmpty()) {
+                log("All ${ids.size} worker(s) ready")
+                return
+            }
+            val names = missing.joinToString { Devices.nameOf(it) }
+            if (now > until) {
+                log("Going ahead without: $names (not ready after ${AWAIT_WORKERS_MS / 1000} s)")
+                return
+            }
+            if (names != noted) {
+                log("Waiting for worker(s): $names")
+                noted = names
+            }
+            Thread.sleep(2000)
         }
     }
 

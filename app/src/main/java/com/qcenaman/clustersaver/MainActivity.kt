@@ -34,6 +34,9 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.integration.android.IntentIntegrator
 import com.journeyapps.barcodescanner.BarcodeEncoder
 import com.qcenaman.clustersaver.core.ChatApi
+import com.qcenaman.clustersaver.core.Known
+import com.qcenaman.clustersaver.core.Plan
+import com.qcenaman.clustersaver.core.Roster
 import com.qcenaman.clustersaver.core.ModelProfile
 import com.qcenaman.clustersaver.core.Paired
 import com.qcenaman.clustersaver.core.Pairing
@@ -71,12 +74,19 @@ class MainActivity : Activity() {
     private lateinit var ctxTv: TextView
     private lateinit var ctxSeek: SeekBar
     private lateinit var ctxApplyBtn: Button
+    private lateinit var devicesBox: LinearLayout
+    private lateinit var planTv: TextView
+    private lateinit var goBtn: Button
+    private var devicesSig = ""
 
     private val shizukuListener = Shizuku.OnRequestPermissionResultListener { _, _ -> runOnUiThread { refresh() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Cluster.init(this)
+        Devices.init(this)
+        // Always on from now: keeps this device in every device's list and listening for Start cluster.
+        runCatching { ClusterService.start(this) }
         setContentView(buildRoot())
         loadConfig()
         runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
@@ -89,6 +99,7 @@ class MainActivity : Activity() {
         super.onResume()
         Cluster.listener = { refresh() }
         Cluster.configListener = { loadConfig(); refresh() }
+        Devices.listener = { renderDevices() }
         loadConfig()
         refresh()
         showTab(Prefs.chatTab(this))
@@ -99,6 +110,7 @@ class MainActivity : Activity() {
         saveConfig()
         Cluster.listener = null
         Cluster.configListener = null
+        Devices.listener = null
         super.onPause()
     }
 
@@ -210,6 +222,24 @@ class MainActivity : Activity() {
         urlTv = TextView(this).apply { textSize = 15f; setTextIsSelectable(true) }
         root.addView(urlTv)
 
+        root.addView(header("Devices"))
+        root.addView(label("Tick Host on one device and Worker on the others. The list and the ticks are the same on every device. Start cluster, on any of them, runs Kill all on the ticked devices, starts the workers, then the host. Long-press a device to forget it."))
+        devicesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
+        root.addView(devicesBox)
+        planTv = TextView(this).apply { setTypeface(typeface, Typeface.BOLD) }
+        root.addView(planTv)
+        goBtn = button("Start cluster") {
+            saveConfig()
+            val problem = Devices.go(profiles.getOrNull(profileSp.selectedItemPosition))
+            if (problem != null) Toast.makeText(this, problem, Toast.LENGTH_LONG).show()
+            refresh()
+        }
+        root.addView(goBtn)
+        root.addView(button("Stop cluster (every device)") { Devices.stopAll(); refresh() })
+
+        val modelBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(modelBox)
+
         root.addView(header("Checks"))
         checksTv = TextView(this)
         root.addView(checksTv)
@@ -245,26 +275,27 @@ class MainActivity : Activity() {
         keepEt = edit(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE); root.addView(keepEt)
         root.addView(button("Show pairing QR code (on a worker)") { showQr() })
 
-        hostBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        hostBox.addView(header("Model (host only)"))
+        modelBox.addView(header("Model"))
+        modelBox.addView(label("Start cluster uses the model selected on the device where it is pressed."))
         profileSp = Spinner(this)
-        hostBox.addView(profileSp)
+        modelBox.addView(profileSp)
         val profRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         profRow.addView(button("New") { editProfile(-1) })
         profRow.addView(button("Edit") { editProfile(profileSp.selectedItemPosition) })
         profRow.addView(button("Delete") { deleteProfile(profileSp.selectedItemPosition) })
-        hostBox.addView(profRow)
+        modelBox.addView(profRow)
         ctxTv = label("").apply { textSize = 16f; setTypeface(typeface, Typeface.BOLD) }
-        hostBox.addView(ctxTv)
+        modelBox.addView(ctxTv)
         ctxSeek = SeekBar(this).apply { max = ChatApi.SLIDER_MAX; setPadding(dp(8), dp(12), dp(8), dp(12)) }
         ctxSeek.setOnSeekBarChangeListener(seekListener({ showCtx() }, { saveCtx() }))
-        hostBox.addView(ctxSeek)
-        hostBox.addView(label("8k to 128k tokens, saved for the selected model. More context lets a chat run longer but needs more memory on every device; if loading fails, go lower. Used on the next Start."))
+        modelBox.addView(ctxSeek)
+        modelBox.addView(label("8k to 128k tokens, saved for the selected model. More context lets a chat run longer but needs more memory on every device; if loading fails, go lower. Used on the next Start."))
         ctxApplyBtn = button("Reload the running model with this context") {
             Cluster.setContext(ChatApi.ctxFromSlider(ctxSeek.progress))
             refresh()
         }
-        hostBox.addView(ctxApplyBtn)
+        modelBox.addView(ctxApplyBtn)
+        hostBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hostBox.addView(header("Model split"))
         splitTv = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true) }
         hostBox.addView(splitTv)
@@ -282,17 +313,17 @@ class MainActivity : Activity() {
         compareTv = TextView(this).apply { typeface = Typeface.MONOSPACE; textSize = 12f; setTextIsSelectable(true) }
         root.addView(compareTv)
 
-        root.addView(header("Run"))
-        startBtn = button("Start") {
+        root.addView(header("This device only"))
+        startBtn = button("Start this device only") {
             saveConfig()
             Cluster.start(profiles.getOrNull(profileSp.selectedItemPosition))
         }
-        stopBtn = button("Stop / leave cluster") { Cluster.stop() }
+        stopBtn = button("Stop this device") { Cluster.stop() }
         root.addView(startBtn); root.addView(stopBtn)
         root.addView(header("Free memory"))
         killTv = TextView(this)
         root.addView(killTv)
-        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. RustDesk is stopped too; only Tailscale, MobileTokenSaver and Claude stay, so the phone can still be reached. Nothing is disabled: Restore or a reboot ends it."))
+        root.addView(label("Kill all stops every app that isn't needed for the shared model and keeps stopping whatever starts again. RustDesk is stopped too. Tailscale, MobileTokenSaver, Claude, XGesture, Nova and every accessibility service stay, so the phone can still be reached and its gestures keep working. Nothing is disabled: Restore or a reboot ends it."))
         root.addView(button("Kill all") { KillAll.start(this); refresh() })
         root.addView(button("Restore") { KillAll.stop(this); Cluster.restoreApps(); refresh() })
 
@@ -481,8 +512,95 @@ class MainActivity : Activity() {
                 .show()
         }
         logTv.text = Cluster.logText()
+        renderDevices()
         showCtx()
         chat.clusterChanged()
+    }
+
+    /** The shared device list: Host / Worker ticks in front of every name. Rebuilt only when something changed. */
+    private fun renderDevices() {
+        val now = System.currentTimeMillis()
+        val plan = Devices.plan
+        val list = Roster.ordered(Devices.known, plan)
+        val sig = list.joinToString(";") {
+            "${it.id},${it.name},${it.ip},${Roster.online(it, now)},${it.state},${(it.speed * 10).toInt()},${it.freeMb / 256},${(now - it.seenMs) / 60_000}"
+        } + "|" + Roster.encodePlan(plan)
+        if (sig == devicesSig) return
+        devicesSig = sig
+        devicesBox.removeAllViews()
+        if (list.isEmpty()) devicesBox.addView(label("No devices yet: open ClusterSaver once on each device (same Wi-Fi)."))
+        val me = Prefs.deviceId(this)
+        list.forEach { devicesBox.addView(deviceRow(it, plan, me, now)) }
+        planTv.text = if (plan.hostId.isEmpty()) {
+            "Tick Host on one device to start a cluster"
+        } else {
+            "Host: ${Devices.nameOf(plan.hostId)} · Workers: " + plan.workerIds.map { Devices.nameOf(it) }.sorted().joinToString().ifEmpty { "none" }
+        }
+        goBtn.isEnabled = plan.hostId.isNotEmpty()
+    }
+
+    private fun deviceRow(k: Known, plan: Plan, me: String, now: Long): View {
+        val online = Roster.online(k, now)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        val host = CheckBox(this).apply {
+            text = "Host"
+            isChecked = plan.isHost(k.id)
+            setOnCheckedChangeListener { _, on -> Devices.setHost(k.id, on) }
+        }
+        val worker = CheckBox(this).apply {
+            text = "Worker"
+            isChecked = plan.isWorker(k.id)
+            setOnCheckedChangeListener { _, on -> Devices.setWorker(k.id, on) }
+        }
+        val speed = if (k.speed > 0) String.format(java.util.Locale.US, "%.1f GB/s", k.speed) else "speed not measured"
+        val memory = when {
+            k.freeMb > 0 -> String.format(java.util.Locale.US, " · %.1f of %.0f GB free", k.freeMb / 1024.0, k.totalMb / 1024.0)
+            k.totalMb > 0 -> String.format(java.util.Locale.US, " · %.0f GB", k.totalMb / 1024.0)
+            else -> ""
+        }
+        val info = TextView(this).apply {
+            text = (if (online) "● " else "○ ") + k.name + (if (k.id == me) " (this device)" else "") +
+                "\n${k.ip} · $speed$memory\n" + stateText(k, online, now)
+            setTextColor(if (online) 0xFFFFFFFF.toInt() else 0xFF9E9E9E.toInt())
+            setPadding(dp(8), 0, 0, 0)
+        }
+        row.addView(host)
+        row.addView(worker)
+        row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (k.id != me) {
+            val forget = View.OnLongClickListener { confirmForget(k); true }
+            row.setOnLongClickListener(forget)
+            info.setOnLongClickListener(forget)
+        }
+        return row
+    }
+
+    private fun stateText(k: Known, online: Boolean, now: Long): String {
+        if (!online) {
+            val m = (now - k.seenMs) / 60_000
+            return "offline · seen " + when {
+                m < 1 -> "just now"
+                m < 60 -> "$m min ago"
+                m < 1440 -> "${m / 60} h ago"
+                else -> "${m / 1440} days ago"
+            }
+        }
+        val base = k.state.removeSuffix("+K")
+        val label = runCatching { Cluster.State.valueOf(base).label }.getOrDefault("online")
+        return label + if (k.state.endsWith("+K")) " · Kill all on" else ""
+    }
+
+    private fun confirmForget(k: Known) {
+        AlertDialog.Builder(this)
+            .setTitle("Forget ${k.name}?")
+            .setMessage("It is taken off the list on every device. It comes back by itself if ClusterSaver is still running on it.")
+            .setPositiveButton("Forget") { _, _ -> Devices.forget(k.id) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showCtx() {

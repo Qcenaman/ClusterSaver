@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.qcenaman.clustersaver.core.Remote
 import com.qcenaman.clustersaver.core.RemoteCmd
+import com.qcenaman.clustersaver.core.Roster
 import com.qcenaman.clustersaver.core.Scripts
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,6 +20,9 @@ class RemoteReceiver : BroadcastReceiver() {
         if (intent.action != Remote.ACTION) return
         val app = ctx.applicationContext
         Cluster.init(app)
+        Devices.init(app)
+        // Already running after an update or a reboot; if not, Android may refuse it from the background.
+        runCatching { ClusterService.start(app) }
         val args = HashMap<String, String>()
         Remote.KEYS.forEach { k -> intent.getStringExtra(k)?.let { args[k] = it } }
         val out = runCatching { handle(app, Remote.parse(args)) }
@@ -80,6 +84,44 @@ class RemoteReceiver : BroadcastReceiver() {
             Thread { Cluster.restoreApps() }.start()
             ok("restored")
         }
+        RemoteCmd.Go -> {
+            val profiles = Prefs.profiles(app)
+            val problem = Devices.go(profiles.getOrNull(Prefs.selectedProfile(app).coerceIn(0, maxOf(0, profiles.size - 1))))
+            if (problem != null) fail(problem) else ok("cluster start sent").put("plan", planJson())
+        }
+        RemoteCmd.StopAll -> { Devices.stopAll(); ok("cluster stop sent") }
+        RemoteCmd.Devices -> ok("${Devices.known.size} device(s)").put("plan", planJson()).put("devices", devicesJson())
+        is RemoteCmd.SetPlan -> setPlan(cmd)
+    }
+
+    private fun setPlan(cmd: RemoteCmd.SetPlan): JSONObject {
+        val list = Devices.known
+        val host = cmd.host?.let { h -> if (h.isEmpty()) "" else Roster.resolve(list, h) ?: return fail("no device matches host=$h") }
+        val workers = cmd.workers?.map { w -> Roster.resolve(list, w) ?: return fail("no device matches worker $w") }?.toSet()
+        Devices.setPlan(host, workers)
+        return ok("plan saved and sent to every device").put("plan", planJson())
+    }
+
+    private fun planJson(): JSONObject {
+        val p = Devices.plan
+        return JSONObject()
+            .put("version", p.version)
+            .put("host", if (p.hostId.isEmpty()) "" else Devices.nameOf(p.hostId))
+            .put("workers", JSONArray(p.workerIds.map { Devices.nameOf(it) }.sorted()))
+    }
+
+    private fun devicesJson(): JSONArray {
+        val now = System.currentTimeMillis()
+        val a = JSONArray()
+        Roster.ordered(Devices.known, Devices.plan).forEach { k ->
+            a.put(
+                JSONObject().put("id", k.id).put("name", k.name).put("ip", k.ip).put("speed", k.speed)
+                    .put("freeMb", k.freeMb).put("totalMb", k.totalMb).put("state", k.state)
+                    .put("online", Roster.online(k, now)).put("secondsAgo", (now - k.seenMs) / 1000)
+                    .put("part", if (Devices.plan.isHost(k.id)) "host" else if (Devices.plan.isWorker(k.id)) "worker" else ""),
+            )
+        }
+        return a
     }
 
     private fun configure(app: Context, c: RemoteCmd.Configure): JSONObject {
@@ -169,5 +211,7 @@ class RemoteReceiver : BroadcastReceiver() {
             .put("ranking", Cluster.compareText())
             .put("hostAdvice", Cluster.hostAdviceText())
             .put("paired", paired)
+            .put("plan", planJson())
+            .put("devices", Devices.known.size)
     }
 }

@@ -15,6 +15,7 @@ import android.os.PowerManager
 import com.qcenaman.clustersaver.core.Announcement
 import com.qcenaman.clustersaver.core.HostPick
 import com.qcenaman.clustersaver.core.Pairing
+import com.qcenaman.clustersaver.core.Roster
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -66,7 +67,10 @@ object Discovery {
     }
 }
 
-/** Keeps the process, CPU and Wi-Fi awake while the cluster runs, and runs discovery and the watchdog. */
+/**
+ * Always on: keeps this device in every device's list and listens for Start cluster. While the cluster or
+ * Kill all runs it also keeps the Wi-Fi radio at full speed and runs the watchdogs.
+ */
 class ClusterService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var multicast: WifiManager.MulticastLock? = null
@@ -81,6 +85,7 @@ class ClusterService : Service() {
     override fun onCreate() {
         super.onCreate()
         Cluster.init(this)
+        Devices.init(this)
         instance = this
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Cluster", NotificationManager.IMPORTANCE_LOW))
@@ -93,18 +98,18 @@ class ClusterService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClusterSaver:run").apply { acquire() }
         val wm = applicationContext.getSystemService(WifiManager::class.java)
         multicast = wm.createMulticastLock("ClusterSaver").apply { setReferenceCounted(false); acquire() }
-        // Keep Wi-Fi out of power save: a sleeping radio adds latency to every token.
+        // Keep Wi-Fi out of power save while the cluster runs: a sleeping radio adds latency to every token.
         @Suppress("DEPRECATION")
-        wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ClusterSaver").apply {
-            setReferenceCounted(false); acquire()
-        }
+        wifi = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ClusterSaver").apply { setReferenceCounted(false) }
         if (Build.VERSION.SDK_INT >= 29) {
             wifiLowLatency = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ClusterSaver:lowLatency").apply {
-                setReferenceCounted(false); acquire()
+                setReferenceCounted(false)
             }
         }
-        sched = Executors.newScheduledThreadPool(2).also { s ->
+        syncRadio()
+        sched = Executors.newScheduledThreadPool(3).also { s ->
             s.scheduleWithFixedDelay({ runCatching { announceAndProbe() } }, 1, 3, TimeUnit.SECONDS)
+            s.scheduleWithFixedDelay({ runCatching { Devices.tick(); syncRadio() } }, 0, 3, TimeUnit.SECONDS)
             s.scheduleWithFixedDelay({ runCatching { Cluster.tick() } }, 5, 5, TimeUnit.SECONDS)
             s.scheduleWithFixedDelay({ runCatching { KillAll.round(this) } }, 10, 10, TimeUnit.SECONDS)
             s.scheduleWithFixedDelay({
@@ -118,7 +123,15 @@ class ClusterService : Service() {
         Thread(::keepRadioAwake, "radio-awake").apply { isDaemon = true; start() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    /** Full-speed Wi-Fi only while something runs. */
+    private fun syncRadio() {
+        val on = Cluster.busy || KillAll.active
+        listOfNotNull(wifi, wifiLowLatency).forEach { l ->
+            runCatching { if (on && !l.isHeld) l.acquire() else if (!on && l.isHeld) l.release() }
+        }
+    }
 
     /** Worker: broadcast what we have. Host: ask paired and known workers directly as well. */
     private fun announceAndProbe() {
@@ -136,12 +149,25 @@ class ClusterService : Service() {
                 bind(InetSocketAddress(Net.DISCOVERY_PORT))
             }
             socket = s
-            val buf = ByteArray(512)
+            val buf = ByteArray(8192)
             while (!s.isClosed) {
                 val p = DatagramPacket(buf, buf.size)
                 s.receive(p)
                 val text = String(p.data, 0, p.length)
-                if (text.startsWith(HostPick.REQUEST)) {
+                val lan = p.address.isSiteLocalAddress
+                if (text.startsWith(Roster.PRESENCE + "|")) {
+                    if (lan) Roster.decodePresence(text, System.currentTimeMillis())?.let { (k, v) -> Devices.onPresence(k, v, p.address) }
+                } else if (text.startsWith(Roster.LIST + "|")) {
+                    if (lan) Devices.onList(Roster.decodeList(text))
+                } else if (text.startsWith(Roster.PLAN + "|")) {
+                    if (lan) Roster.decodePlan(text)?.let { Devices.onPlan(it) }
+                } else if (text.startsWith(Roster.GO + "|")) {
+                    if (lan) Roster.decodeGo(text)?.let { Devices.onGo(it) }
+                } else if (text.startsWith(Roster.STOP + "|")) {
+                    if (lan) Roster.decodeStop(text)?.let { Devices.onStop(it) }
+                } else if (text.startsWith(Roster.FORGET + "|")) {
+                    if (lan) Roster.decodeForget(text)?.let { (id, stamp) -> Devices.onForget(id, stamp) }
+                } else if (text.startsWith(HostPick.REQUEST)) {
                     if (p.address.isSiteLocalAddress) Cluster.onBenchRequest(p.address)
                 } else if (text.startsWith(HostPick.PREFIX)) {
                     HostPick.decode(text)?.let { Cluster.onBenchCard(it) }
@@ -185,7 +211,10 @@ class ClusterService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setContentTitle("ClusterSaver")
-            .setContentText(Cluster.state.label + if (KillAll.active) " · Kill all on" else "")
+            .setContentText(
+                (if (Cluster.state == Cluster.State.IDLE) "Idle · ready for Start cluster" else Cluster.state.label) +
+                    if (KillAll.active) " · Kill all on" else "",
+            )
             .setOngoing(true)
             .setContentIntent(open)
             .build()
@@ -209,11 +238,11 @@ class ClusterService : Service() {
         @Volatile private var instance: ClusterService? = null
 
         fun start(ctx: Context) {
+            if (instance != null) {
+                update(ctx)
+                return
+            }
             ctx.startForegroundService(Intent(ctx, ClusterService::class.java))
-        }
-
-        fun stop(ctx: Context) {
-            ctx.stopService(Intent(ctx, ClusterService::class.java))
         }
 
         fun update(ctx: Context) {
