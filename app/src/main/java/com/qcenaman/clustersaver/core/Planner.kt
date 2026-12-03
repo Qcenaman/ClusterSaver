@@ -18,6 +18,13 @@ data class PeerSeen(val leaving: Boolean, val lastSeenMs: Long)
 object Planner {
     /** Memory kept free on every device so Android and the server itself have room. */
     const val RESERVE_MB = 1024L
+
+    /**
+     * Extra room kept free on the host only. llama-server streams the whole model file from storage while it
+     * loads; with the host's share packed to the brim, Android pushed the host's rpc-server out to swap
+     * (seen on the Red Magic: 5.7 GB in RAM fell to a few MB), which slows every token and can end the run.
+     */
+    const val HOST_RESERVE_MB = 3072L
     const val MIN_USABLE_MB = 512L
     const val LOCAL_PREFIX = "127.0.0.1:"
     private const val MIB = 1024L * 1024L
@@ -25,8 +32,10 @@ object Planner {
     private fun isLocal(m: Member) = m.endpoint.startsWith(LOCAL_PREFIX)
     private val stableOrder = compareBy<Member>({ !isLocal(it) }, { it.endpoint })
 
-    fun usableMb(m: Member): Long =
-        (m.freeMb - RESERVE_MB).coerceAtLeast(0) * m.sharePct.coerceIn(0, 100) / 100
+    fun usableMb(m: Member): Long {
+        val reserve = if (isLocal(m)) RESERVE_MB + HOST_RESERVE_MB else RESERVE_MB
+        return (m.freeMb - reserve).coerceAtLeast(0) * m.sharePct.coerceIn(0, 100) / 100
+    }
 
     /** Devices worth using, in a stable order: local first, then by endpoint. */
     fun select(members: List<Member>): List<Member> =

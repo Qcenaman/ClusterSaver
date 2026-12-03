@@ -15,7 +15,8 @@ class PlannerTest {
 
     @Test
     fun usableRespectsReserveAndShare() {
-        assertEquals(8_976, Planner.usableMb(host))
+        // The host also keeps HOST_RESERVE_MB free for llama-server streaming the model: (10000 - 1024 - 3072).
+        assertEquals(5_904, Planner.usableMb(host))
         assertEquals(3_585, Planner.usableMb(s24))
         assertEquals(0, Planner.usableMb(Member("x", "x", 500, 100)))
     }
@@ -24,7 +25,7 @@ class PlannerTest {
     fun selectDropsTinyDevicesAndPutsHostFirst() {
         val sel = Planner.select(listOf(flip, tiny, s24, host))
         assertEquals(listOf(host, s24, flip), sel)
-        assertEquals(listOf(8_976L, 3_585L, 2_976L), Planner.tensorSplit(sel))
+        assertEquals(listOf(5_904L, 3_585L, 2_976L), Planner.tensorSplit(sel))
     }
 
     @Test
@@ -40,11 +41,11 @@ class PlannerTest {
         val host = Member("127.0.0.1:50052", "Red Magic", 6_000, 100, 20.0)
         val fast = Member("192.168.1.20:50052", "Fold", 9_000, 100, 40.0)
         val slow = Member("192.168.1.21:50052", "Flip", 9_000, 100, 10.0)
-        // 8 GB of weights need 9523 MB: the host takes its full 4976, the faster Fold the rest, the Flip nothing.
+        // 8 GB of weights need 9523 MB: the host takes its full 1904, the faster Fold the rest, the Flip nothing.
         val plan = Planner.plan(listOf(slow, host, fast), 8 * gb)
-        assertEquals(listOf("Red Magic" to 4_976L, "Fold" to 4_547L), plan.map { it.member.name to it.mb })
+        assertEquals(listOf("Red Magic" to 1_904L, "Fold" to 7_619L), plan.map { it.member.name to it.mb })
         // With a big enough host, the workers aren't needed at all.
-        val bigHost = host.copy(freeMb = 12_000)
+        val bigHost = host.copy(freeMb = 14_000)
         assertEquals(listOf("Red Magic" to 9_523L), Planner.plan(listOf(slow, bigHost, fast), 8 * gb).map { it.member.name to it.mb })
     }
 
@@ -53,9 +54,9 @@ class PlannerTest {
         val tab = Member("127.0.0.1:50052", "Tab", 10_000, 100, 20.0)
         val fast = Member("192.168.1.20:50052", "S24", 9_000, 100, 30.0)
         val plan = Planner.plan(listOf(tab, fast), 30 * gb)
-        assertEquals(listOf(8_976L, 7_976L), plan.map { it.mb })
+        assertEquals(listOf(5_904L, 7_976L), plan.map { it.mb })
         // The host gives up room for the tensors llama-server keeps itself.
-        assertEquals(listOf(7_976L, 7_976L), Planner.plan(listOf(tab, fast), 30 * gb, 1_000).map { it.mb })
+        assertEquals(listOf(4_904L, 7_976L), Planner.plan(listOf(tab, fast), 30 * gb, 1_000).map { it.mb })
     }
 
     @Test
