@@ -20,6 +20,9 @@ object KillPlan {
     /** Kept so Claude stays open on the device while the cluster runs. */
     val ASSISTANT = setOf("com.anthropic.claude")
 
+    /** Never stopped or frozen on any device: the XGesture (SlideIndex) bottom gestures and the Nova launcher. */
+    val USER_KEEP = setOf("com.slideindex.app", "com.teslacoilsw.launcher", "com.teslacoilsw.launcher.prime")
+
     /** What the cluster itself runs on. */
     val CLUSTER = setOf(
         "com.qcenaman.clustersaver",
@@ -63,7 +66,7 @@ object KillPlan {
      */
     fun targets(user: List<Pkg>, system: List<Pkg>, killable: Set<String>, keep: Set<String>): List<Pkg> =
         (user + system.filter { (it.name in killable || it.name in EXTRA) && !isOverlay(it.name) })
-            .filter { it.name !in REMOTE_ACCESS && it.name !in ASSISTANT && it.name !in CLUSTER && it.name !in keep }
+            .filter { it.name !in REMOTE_ACCESS && it.name !in ASSISTANT && it.name !in USER_KEEP && it.name !in CLUSTER && it.name !in keep }
             .distinctBy { it.name }
             .sortedBy { it.name }
 

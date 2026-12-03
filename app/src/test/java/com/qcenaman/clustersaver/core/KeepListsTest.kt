@@ -6,6 +6,14 @@ import org.junit.Test
 
 class KeepListsTest {
     private val remote = listOf("com.tailscale.ipn", "com.qcenaman.mobiletokensaver")
+    private val userKeep = listOf("com.slideindex.app", "com.teslacoilsw.launcher", "com.teslacoilsw.launcher.prime")
+
+    @Test
+    fun gesturesAndNovaAreNeverKilledOrFrozen() {
+        val user = (userKeep + "com.whatsapp").mapIndexed { i, p -> Pkg(p, 10500 + i) }
+        assertEquals(listOf("com.whatsapp"), KillPlan.targets(user, emptyList(), emptySet(), emptySet()).map { it.name })
+        assertEquals(listOf("com.whatsapp"), FreezePlan.candidates(userKeep + "com.whatsapp", emptySet()))
+    }
 
     @Test
     fun killAllKeepsClaudeAndRemoteAccess() {
