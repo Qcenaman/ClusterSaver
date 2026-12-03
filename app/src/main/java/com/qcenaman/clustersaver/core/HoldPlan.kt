@@ -33,8 +33,7 @@ object HoldPlan {
 
     fun canFreeze(pkg: String): Boolean =
         FreezePlan.isValidPackage(pkg) && pkg !in NEVER && NEVER_PREFIX.none { pkg.startsWith(it) } &&
-            pkg !in KillPlan.REMOTE_ACCESS && pkg !in KillPlan.ASSISTANT && pkg !in KillPlan.USER_KEEP &&
-            pkg !in KillPlan.CLUSTER && pkg !in A11y.SYSTEM
+            pkg !in KillPlan.NEVER_STOP && pkg !in A11y.SYSTEM
 
     /** Freezes [pkgs] for the user; prints FROZE <pkg> for each one Android accepted. */
     fun freezeScript(pkgs: Collection<String>, userId: Int): String =

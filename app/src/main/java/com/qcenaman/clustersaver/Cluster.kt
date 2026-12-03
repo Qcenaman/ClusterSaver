@@ -123,7 +123,7 @@ object Cluster {
         runCatching { ShizukuShell.exec(Scripts.stopAll()) }
         val unfrozen = KillAll.unfreeze(app)
         if (unfrozen > 0) log("Switched $unfrozen apps back on that the last run left frozen")
-        if (Prefs.frozen(app).isNotEmpty()) restoreApps()
+        if (Prefs.frozen(app).isNotEmpty()) restoreApps() else ChargeCheck.run(app)
     }
 
     fun log(msg: String) {
@@ -241,6 +241,7 @@ object Cluster {
     fun restoreApps() {
         val n = runCatching { Freezer.restore(app) }.getOrElse { log("Restore failed: ${it.message}"); -1 }
         if (n > 0) log("Restored $n apps")
+        ChargeCheck.run(app)
     }
 
     fun rebalance() {

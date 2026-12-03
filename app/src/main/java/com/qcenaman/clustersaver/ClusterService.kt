@@ -215,7 +215,8 @@ class ClusterService : Service() {
             .setContentTitle("ClusterSaver")
             .setContentText(
                 (if (Cluster.state == Cluster.State.IDLE) "Idle · ready for Start cluster" else Cluster.state.label) +
-                    if (KillAll.active) " · Kill all on" else "",
+                    (if (KillAll.active) " · Kill all on" else "") +
+                    (if (ChargeCheck.warning.isNotEmpty()) " · ChargeHold was stopped: open it" else ""),
             )
             .setOngoing(true)
             .setContentIntent(open)

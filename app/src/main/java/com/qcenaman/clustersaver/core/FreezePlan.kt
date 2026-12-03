@@ -9,7 +9,7 @@ object FreezePlan {
         "com.anthropic.claude",
         "com.qcenaman.mobiletokensaver",
         "com.tailscale.ipn",
-    ) + KillPlan.USER_KEEP + A11y.SYSTEM
+    ) + KillPlan.NEVER_STOP + A11y.SYSTEM
     val DEFAULT_KEEP = listOf("com.whatsapp", "com.whatsapp.w4b")
 
     private val PKG = Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$")
@@ -46,7 +46,7 @@ object FreezePlan {
             }
 
     fun freezeScript(packages: List<String>, userId: Int): String =
-        packages.filter { isValidPackage(it) }
+        packages.filter { isValidPackage(it) && it !in ALWAYS_KEEP }
             .joinToString("\n") { "am force-stop $it; pm suspend --user $userId $it > /dev/null 2>&1" } +
             "\nam kill-all\necho FROZEN"
 

@@ -323,7 +323,7 @@ class MainActivity : Activity() {
         root.addView(header("Free memory"))
         killTv = TextView(this)
         root.addView(killTv)
-        root.addView(label("Kill all stops every app that isn't needed for the shared model. RustDesk is stopped too. Tailscale, MobileTokenSaver, Claude, XGesture, Nova, every accessibility service and the app on screen stay. Apps that keep coming back are frozen for the run instead of being stopped over and over. Restore switches everything back on (and so does the next start of ClusterSaver if it was closed mid-run)."))
+        root.addView(label("Kill all stops every app that isn't needed for the shared model. RustDesk is stopped too. Tailscale, MobileTokenSaver, ChargeHold, Claude, XGesture, Nova, every accessibility service and the app on screen stay. Apps that keep coming back are frozen for the run instead of being stopped over and over. Restore switches everything back on (and so does the next start of ClusterSaver if it was closed mid-run)."))
         root.addView(button("Kill all") { KillAll.start(this); refresh() })
         root.addView(button("Restore") {
             KillAll.stop(this)
@@ -495,6 +495,7 @@ class MainActivity : Activity() {
             (if (Llama.ready) "✓" else "✗") + " llama.cpp ${Scripts.LLAMA_BUILD} " + if (Llama.ready) "installed" else "not installed yet",
             (if (batteryOk) "✓" else "✗") + " battery unrestricted",
             "Frozen apps: ${Prefs.frozen(this).size}",
+            if (ChargeCheck.warning.isNotEmpty()) "✗ ${ChargeCheck.warning}" else "✓ ChargeHold left running",
             if (st == Cluster.State.WORKER_RUNNING && Cluster.heldMb > 0) "Holding ${Cluster.heldMb} MB for the host" else "Holding nothing for a host",
             "Wi-Fi IP: ${Net.localIp() ?: "none"}",
             "Device ID: ${Prefs.deviceId(this)}",

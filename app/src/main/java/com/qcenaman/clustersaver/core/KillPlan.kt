@@ -29,6 +29,17 @@ object KillPlan {
         "moe.shizuku.privileged.api",
     )
 
+    /**
+     * ChargeHold keeps plugged-in batteries between its limits from a foreground service. Once force-stopped,
+     * Android won't let it start again (not even after a reboot) until it is opened by hand, so it is never
+     * stopped, frozen, suspended or restricted, whatever "Apps to keep running" says.
+     */
+    const val CHARGE_HOLD = "com.qcenaman.chargehold"
+    val BATTERY_GUARD = setOf(CHARGE_HOLD)
+
+    /** Built in, on every device: never force-stopped, frozen, suspended or restricted by any step. */
+    val NEVER_STOP: Set<String> = REMOTE_ACCESS + ASSISTANT + USER_KEEP + CLUSTER + BATTERY_GUARD
+
     /** System apps above the Safe and Advanced tiers that are stopped anyway: Google Play services and store. */
     val EXTRA = setOf("com.google.android.gms", "com.google.android.gsf", "com.android.vending")
 
@@ -63,8 +74,7 @@ object KillPlan {
     fun targets(user: List<Pkg>, system: List<Pkg>, killable: Set<String>, keep: Set<String>): List<Pkg> =
         (user + system.filter { (it.name in killable || it.name in EXTRA) && !isOverlay(it.name) })
             .filter {
-                it.name !in REMOTE_ACCESS && it.name !in ASSISTANT && it.name !in USER_KEEP && it.name !in CLUSTER &&
-                    it.name !in A11y.SYSTEM && it.name !in keep
+                it.name !in NEVER_STOP && it.name !in A11y.SYSTEM && it.name !in keep
             }
             .distinctBy { it.name }
             .sortedBy { it.name }
@@ -94,8 +104,12 @@ object KillPlan {
     fun alive(targets: List<Pkg>, shared: Set<Int>, now: Running): List<String> =
         targets.filter { if (it.uid in shared) it.name in now.names else it.uid in now.uids }.map { it.name }
 
-    /** Stops [packages] and then clears every cached background process (the "cached processes" list). */
+    /**
+     * Stops [packages] and then clears every cached background process (the "cached processes" list).
+     * [NEVER_STOP] is dropped here too, whatever the caller passed. am kill-all only ends cached processes, and
+     * a kill (unlike a force-stop) never leaves an app stopped; ChargeHold's foreground service is never cached.
+     */
     fun killScript(packages: Collection<String>): String =
-        packages.filter { FreezePlan.isValidPackage(it) }.joinToString("\n") { "am force-stop $it" } +
+        packages.filter { FreezePlan.isValidPackage(it) && it !in NEVER_STOP }.joinToString("\n") { "am force-stop $it" } +
             "\nam kill-all\necho KILLED"
 }

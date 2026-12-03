@@ -194,6 +194,7 @@ class RemoteReceiver : BroadcastReceiver() {
             .put("freeze", cfg.freeze)
             .put("killAll", KillAll.active)
             .put("killAllStatus", KillAll.status())
+            .put("chargeHoldWarning", ChargeCheck.warning)
             .put("shizuku", runCatching { ShizukuShell.granted() }.getOrDefault(false))
             .put("llama", Scripts.LLAMA_BUILD)
             .put("setupDone", Llama.ready)

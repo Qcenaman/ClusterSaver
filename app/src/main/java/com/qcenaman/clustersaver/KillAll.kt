@@ -84,6 +84,7 @@ object KillAll {
                 "Kill all OFF" + (if (n > 0) ", $n frozen apps switched back on" else "") +
                     ". Apps start again when opened; messaging apps stay quiet until you open them once.",
             )
+            ChargeCheck.run(app)
         }
         ClusterService.update(app)
     }
