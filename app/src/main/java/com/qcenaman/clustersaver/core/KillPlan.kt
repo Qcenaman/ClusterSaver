@@ -57,11 +57,15 @@ object KillPlan {
 
     /**
      * Every user app, plus enabled system apps in the Safe and Advanced tiers ([killable]) and [EXTRA].
-     * [keep] is what must stay for the phone to be usable (launcher, keyboard).
+     * [keep] is what must stay for the phone to be usable (launcher, keyboard, apps with an accessibility
+     * service switched on). Android's own accessibility parts ([A11y.SYSTEM]) are never stopped either.
      */
     fun targets(user: List<Pkg>, system: List<Pkg>, killable: Set<String>, keep: Set<String>): List<Pkg> =
         (user + system.filter { (it.name in killable || it.name in EXTRA) && !isOverlay(it.name) })
-            .filter { it.name !in REMOTE_ACCESS && it.name !in ASSISTANT && it.name !in USER_KEEP && it.name !in CLUSTER && it.name !in keep }
+            .filter {
+                it.name !in REMOTE_ACCESS && it.name !in ASSISTANT && it.name !in USER_KEEP && it.name !in CLUSTER &&
+                    it.name !in A11y.SYSTEM && it.name !in keep
+            }
             .distinctBy { it.name }
             .sortedBy { it.name }
 

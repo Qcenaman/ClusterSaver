@@ -17,6 +17,9 @@ object Scripts {
         "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_BUILD/llama-$LLAMA_BUILD-bin-android-arm64.tar.gz"
     const val LLAMA_SHA256 = "388c992a8d71978ce2ebaf79e87303f65787414b75c11442bbeea3ddf1d3db52"
 
+    /** Turns Android logging back on where the phone ships with it suppressed (Red Magic sets log.tag=S at boot). */
+    const val LOGGING_ON = "if [ \"\$(getprop log.tag)\" = S ]; then setprop log.tag V; echo LOGGING_ON; fi\n"
+
     const val DIR = "/data/local/tmp/clustersaver"
     const val BIN = "$DIR/$LLAMA_BUILD"
 

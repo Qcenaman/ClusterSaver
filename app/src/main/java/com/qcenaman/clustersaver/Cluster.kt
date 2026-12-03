@@ -94,7 +94,12 @@ object Cluster {
             role = Prefs.config(app).role
             paired = Prefs.paired(app)
             Bench.apkPath = app.applicationInfo.sourceDir
-            Thread { runCatching { Llama.check() }; notifyUi() }.apply { isDaemon = true; start() }
+            Thread {
+                runCatching { Llama.check() }
+                // Red Magic ships with logging suppressed (log.tag=S) and puts it back at every boot.
+                if (ShizukuShell.granted()) runCatching { ShizukuShell.exec(Scripts.LOGGING_ON) }
+                notifyUi()
+            }.apply { isDaemon = true; start() }
         }
     }
 
@@ -200,6 +205,7 @@ object Cluster {
             if (wasWorker) Discovery.sendLeaving(app)
             main.post { ShellRunner.run("stop", Scripts.stopAll()) }
             restoreApps()
+            if (!KillAll.active) A11yGuard.clear()
             activeEndpoints = emptyList()
             hostAddr = null
             main.post {

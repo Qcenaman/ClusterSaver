@@ -33,6 +33,7 @@ object KillAll {
         }
         io.execute {
             runCatching {
+                A11yGuard.snapshot(app)
                 val killable = KillPlan.parseKillable(app.assets.open("killable.txt").bufferedReader().readText())
                 val (user, system) = KillPlan.parseLists(ShizukuShell.exec(KillPlan.listScript(Freezer.userId())).second)
                 targets = KillPlan.targets(user, system, killable, Freezer.protectedNow(app))
@@ -61,6 +62,7 @@ object KillAll {
     fun stop(ctx: Context) {
         if (!active) return
         active = false
+        if (Cluster.state == Cluster.State.IDLE) A11yGuard.clear()
         Cluster.log("Kill all OFF. Apps start again when opened; messaging apps stay quiet until you open them once.")
         if (Cluster.state == Cluster.State.IDLE) ClusterService.stop(ctx.applicationContext)
         else ClusterService.update(ctx.applicationContext)

@@ -107,6 +107,9 @@ class ClusterService : Service() {
             s.scheduleWithFixedDelay({ runCatching { announceAndProbe() } }, 1, 3, TimeUnit.SECONDS)
             s.scheduleWithFixedDelay({ runCatching { Cluster.tick() } }, 5, 5, TimeUnit.SECONDS)
             s.scheduleWithFixedDelay({ runCatching { KillAll.round(this) } }, 10, 10, TimeUnit.SECONDS)
+            s.scheduleWithFixedDelay({
+                runCatching { if (KillAll.active || Cluster.busy) A11yGuard.check(this) }
+            }, 15, 10, TimeUnit.SECONDS)
         }
         Thread(::listen, "discovery").apply { isDaemon = true; start() }
         // Phones that freeze apps with the screen off (Red Magic) would stop this service from hearing anyone.

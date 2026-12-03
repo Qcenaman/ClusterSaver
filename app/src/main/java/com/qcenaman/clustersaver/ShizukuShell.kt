@@ -73,6 +73,7 @@ object Freezer {
             Cluster.log("Shizuku not ready – apps were not frozen")
             return 0
         }
+        A11yGuard.snapshot(ctx)
         val uid = userId()
         val installed = FreezePlan.parsePackageList(ShizukuShell.exec("pm list packages -3 --user $uid").second)
         val keep = FreezePlan.parseKeep(cfg.keep) + protectedNow(ctx)
@@ -106,7 +107,7 @@ object Freezer {
         }.getOrDefault(false)
     }
 
-    /** Launcher and keyboard must never be frozen. */
+    /** Launcher, keyboard and every app with an accessibility service switched on must never be stopped or frozen. */
     fun protectedNow(ctx: Context): Set<String> {
         val s = mutableSetOf(ctx.packageName)
         runCatching {
@@ -119,6 +120,7 @@ object Freezer {
             android.provider.Settings.Secure.getString(ctx.contentResolver, "default_input_method")
                 ?.substringBefore('/')?.let { s += it }
         }
+        s += A11yGuard.enabledPackages(ctx)
         return s
     }
 }

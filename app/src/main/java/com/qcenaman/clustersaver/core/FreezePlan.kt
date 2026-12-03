@@ -9,7 +9,7 @@ object FreezePlan {
         "com.anthropic.claude",
         "com.qcenaman.mobiletokensaver",
         "com.tailscale.ipn",
-    ) + KillPlan.USER_KEEP
+    ) + KillPlan.USER_KEEP + A11y.SYSTEM
     val DEFAULT_KEEP = listOf("com.whatsapp", "com.whatsapp.w4b")
 
     private val PKG = Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$")
