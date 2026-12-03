@@ -94,7 +94,10 @@ object Scripts {
     /** Prints INSTALLED when this device has the pinned llama.cpp build. */
     fun installed(): String = "test -x $BIN/ggml-rpc-server && test -x $BIN/llama-server && echo INSTALLED\n"
 
-    /** Unpacks the downloaded release in [tar] into [BIN], keeps only what the cluster runs, removes older builds. */
+    /**
+     * Unpacks the downloaded release in [tar] into [BIN], keeps only what the cluster runs, removes older builds.
+     * --no-same-owner: older Android's tar (Note 9) otherwise tries to give files the archive's owner and fails.
+     */
     fun install(tar: String): String {
         require(PATH.matches(tar)) { "bad archive path" }
         return logged(
@@ -104,7 +107,7 @@ object Scripts {
                 set -e
                 rm -rf $DIR/unpack
                 mkdir -p $DIR/unpack
-                tar -xzf ${quote(tar)} -C $DIR/unpack
+                tar -xzf ${quote(tar)} --no-same-owner -C $DIR/unpack
                 SRC=@(ls -d $DIR/unpack/llama-* | head -n1)
                 [ -d "@SRC" ]
                 rm -rf $BIN

@@ -58,7 +58,7 @@ class ScriptsTest {
         assertTrue(Scripts.LLAMA_URL.endsWith("/${Scripts.LLAMA_BUILD}/llama-${Scripts.LLAMA_BUILD}-bin-android-arm64.tar.gz"))
         assertEquals(64, Scripts.LLAMA_SHA256.length)
         val s = Scripts.install("/storage/emulated/0/Android/data/com.qcenaman.clustersaver/files/llama.tar.gz")
-        assertTrue(s.contains("tar -xzf '/storage/emulated/0/Android/data/com.qcenaman.clustersaver/files/llama.tar.gz'"))
+        assertTrue(s.contains("tar -xzf '/storage/emulated/0/Android/data/com.qcenaman.clustersaver/files/llama.tar.gz' --no-same-owner -C "))
         assertTrue(s.contains("if [ \"\$f\" != llama-server ]; then rm -f \"\$f\"; fi"))
         assertTrue(s.contains("if [ \"\$f\" != libllama-server-impl.so ]; then rm -f \"\$f\"; fi"))
         assertTrue(s.contains("echo SETUP_OK"))
