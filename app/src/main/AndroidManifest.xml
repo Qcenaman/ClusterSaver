@@ -46,6 +46,7 @@
                 android:value="Keeps a local AI cluster node running over Wi-Fi" />
         </service>
 
+        <!-- Never starts ClusterSaver: after a reboot or an update it only switches back on apps a run left frozen. -->
         <receiver
             android:name=".StartupReceiver"
             android:exported="false">

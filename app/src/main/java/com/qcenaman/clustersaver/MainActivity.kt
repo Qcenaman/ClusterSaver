@@ -85,8 +85,6 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Cluster.init(this)
         Devices.init(this)
-        // Always on from now: keeps this device in every device's list and listening for Start cluster.
-        runCatching { ClusterService.start(this) }
         setContentView(buildRoot())
         loadConfig()
         runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
@@ -97,6 +95,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Runs while the app is open (or in Recents) and closes on Quit; it never starts by itself.
+        runCatching { ClusterService.start(this, fromScreen = true) }
         Cluster.listener = { refresh() }
         Cluster.configListener = { loadConfig(); refresh() }
         Devices.listener = { renderDevices() }
@@ -159,6 +159,7 @@ class MainActivity : Activity() {
         tabChat = tab("Chat") { showTab(true) }
         bar.addView(tabCluster, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(tabChat, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(tab("Quit") { quitApp() }.apply { setPadding(dp(16), dp(12), dp(16), dp(12)) })
         val frame = FrameLayout(this)
         frame.addView(clusterView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         frame.addView(chat.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -168,6 +169,22 @@ class MainActivity : Activity() {
         applyInsets(root)
         showTab(Prefs.chatTab(this))
         return root
+    }
+
+    /** Close ClusterSaver completely: stop what runs here, put every app back, stop the service. */
+    private fun quitApp() {
+        val close = {
+            ClusterService.quit(this)
+            finishAndRemoveTask()
+        }
+        if (Cluster.busy || KillAll.active) {
+            AlertDialog.Builder(this)
+                .setTitle("Quit ClusterSaver?")
+                .setMessage("Something is running on this device. Quit stops it, turns Kill all off and puts every app back.")
+                .setPositiveButton("Quit") { _, _ -> close() }
+                .setNegativeButton("Cancel", null)
+                .show()
+        } else close()
     }
 
     private fun tab(text: String, onClick: () -> Unit) = TextView(this).apply {
@@ -223,7 +240,7 @@ class MainActivity : Activity() {
         root.addView(urlTv)
 
         root.addView(header("Devices"))
-        root.addView(label("Tick Host on one device and Worker on the others. The list and the ticks are the same on every device. Start cluster, on any of them, runs Kill all on the ticked devices, starts the workers, then the host. Long-press a device to forget it."))
+        root.addView(label("ClusterSaver runs only while it's open: open it on every device you want in the cluster. Quit (top right) closes it and puts every app back. Tick Host on one device and Worker on the others. The list and the ticks are the same on every device. Start cluster, on any of them, runs Kill all on the ticked devices, starts the workers, then the host. Long-press a device to forget it."))
         devicesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
         root.addView(devicesBox)
         planTv = TextView(this).apply { setTypeface(typeface, Typeface.BOLD) }

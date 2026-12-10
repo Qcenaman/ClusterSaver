@@ -23,6 +23,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** The app's brain: one per process. Drives llama.cpp (as shell, through Shizuku), freezing, discovery and the host watchdog. */
 object Cluster {
@@ -116,14 +117,42 @@ object Cluster {
 
     val busy: Boolean get() = state != State.IDLE && state != State.FAILED
 
+    /** True while apps an earlier run left frozen are being put back: the service doesn't close before that's done. */
+    @Volatile var cleaning = true
+        private set
+
     private fun cleanUpLeftovers() {
-        // Shizuku's connection arrives a moment after the app starts.
-        repeat(20) { if (!ShizukuShell.granted()) Thread.sleep(500) }
-        if (busy || KillAll.active || !ShizukuShell.granted()) return
-        runCatching { ShizukuShell.exec(Scripts.stopAll()) }
-        val unfrozen = KillAll.unfreeze(app)
-        if (unfrozen > 0) log("Switched $unfrozen apps back on that the last run left frozen")
-        if (Prefs.frozen(app).isNotEmpty()) restoreApps() else ChargeCheck.run(app)
+        try {
+            // Shizuku's connection arrives a moment after the app starts.
+            repeat(20) { if (!ShizukuShell.granted()) Thread.sleep(500) }
+            if (busy || KillAll.active || !ShizukuShell.granted()) return
+            runCatching { ShizukuShell.exec(Scripts.stopAll()) }
+            val unfrozen = KillAll.unfreeze(app)
+            if (unfrozen > 0) log("Switched $unfrozen apps back on that the last run left frozen")
+            if (Prefs.frozen(app).isNotEmpty()) restoreApps() else ChargeCheck.run(app)
+        } finally {
+            cleaning = false
+        }
+    }
+
+    /**
+     * Quit: everything back as it was before ClusterSaver ran. The run is stopped, Kill all is off, frozen apps
+     * are back on, the llama.cpp servers are gone and the other devices drop this one from their list.
+     * Blocks until done, so call it off the main thread.
+     */
+    fun shutdown() {
+        if (busy) {
+            main.post { stop() }
+            // stop() does its work on the work queue: wait for it there (a model unload can take a while).
+            Thread.sleep(300)
+            runCatching { io.submit {}.get(90, TimeUnit.SECONDS) }
+        }
+        KillAll.stop(app)
+        if (ShizukuShell.granted()) runCatching { ShizukuShell.exec(Scripts.stopAll()) }
+        KillAll.unfreeze(app)
+        restoreApps()
+        runCatching { Discovery.sendLeaving(app) }
+        log("ClusterSaver closed")
     }
 
     fun log(msg: String) {

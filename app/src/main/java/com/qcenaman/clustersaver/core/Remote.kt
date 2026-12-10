@@ -28,6 +28,8 @@ sealed interface RemoteCmd {
     /** The whole cluster, as the device list's Start cluster and Stop cluster buttons. */
     object Go : RemoteCmd
     object StopAll : RemoteCmd
+    /** Close ClusterSaver: stop what runs, put every app back and stop the service, like the Quit button. */
+    object Quit : RemoteCmd
     object Devices : RemoteCmd
     /** host / workers: device names, IDs or IPs; workers comma separated, "none" for no workers. */
     data class SetPlan(val host: String?, val workers: List<String>?) : RemoteCmd
@@ -73,6 +75,7 @@ object Remote {
             "compare", "besthost" -> RemoteCmd.Compare
             "go", "startall" -> RemoteCmd.Go
             "stopall" -> RemoteCmd.StopAll
+            "quit", "exit", "close" -> RemoteCmd.Quit
             "devices" -> RemoteCmd.Devices
             "plan" -> plan(a)
             else -> RemoteCmd.Bad("unknown cmd: ${a["cmd"]}")

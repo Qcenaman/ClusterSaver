@@ -7,6 +7,7 @@ import com.qcenaman.clustersaver.core.Remote
 import com.qcenaman.clustersaver.core.RemoteCmd
 import com.qcenaman.clustersaver.core.Roster
 import com.qcenaman.clustersaver.core.Scripts
+import com.qcenaman.clustersaver.core.StayPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,11 +22,13 @@ class RemoteReceiver : BroadcastReceiver() {
         val app = ctx.applicationContext
         Cluster.init(app)
         Devices.init(app)
-        // Already running after an update or a reboot; if not, Android may refuse it from the background.
-        runCatching { ClusterService.start(app) }
         val args = HashMap<String, String>()
         Remote.KEYS.forEach { k -> intent.getStringExtra(k)?.let { args[k] = it } }
-        val out = runCatching { handle(app, Remote.parse(args)) }
+        val cmd = Remote.parse(args)
+        // Only what starts a run brings the service up; status, stop, restore and quit leave ClusterSaver closed.
+        // Started this way it closes again by itself once the run is over.
+        if (StayPolicy.needsService(cmd)) runCatching { ClusterService.start(app) }
+        val out = runCatching { handle(app, cmd) }
             .getOrElse { fail("${it.javaClass.simpleName}: ${it.message}") }
         resultCode = if (out.optBoolean("ok")) 1 else 0
         resultData = out.toString()
@@ -90,6 +93,7 @@ class RemoteReceiver : BroadcastReceiver() {
             if (problem != null) fail(problem) else ok("cluster start sent").put("plan", planJson())
         }
         RemoteCmd.StopAll -> { Devices.stopAll(); ok("cluster stop sent") }
+        RemoteCmd.Quit -> { ClusterService.quit(app); ok("closing: stopping what runs, putting apps back, then ClusterSaver stops") }
         RemoteCmd.Devices -> ok("${Devices.known.size} device(s)").put("plan", planJson()).put("devices", devicesJson())
         is RemoteCmd.SetPlan -> setPlan(cmd)
     }

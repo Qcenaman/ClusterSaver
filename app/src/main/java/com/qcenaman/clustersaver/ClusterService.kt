@@ -16,6 +16,7 @@ import com.qcenaman.clustersaver.core.Announcement
 import com.qcenaman.clustersaver.core.HostPick
 import com.qcenaman.clustersaver.core.Pairing
 import com.qcenaman.clustersaver.core.Roster
+import com.qcenaman.clustersaver.core.StayPolicy
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -68,8 +69,10 @@ object Discovery {
 }
 
 /**
- * Always on: keeps this device in every device's list and listens for Start cluster. While the cluster or
- * Kill all runs it also keeps the Wi-Fi radio at full speed and runs the watchdogs.
+ * Runs only while you use ClusterSaver: from when you open it until you tap Quit or swipe it away from Recents
+ * (it then closes as soon as nothing is running). While it runs it keeps this device in every device's list and
+ * listens for Start cluster; while the cluster or Kill all runs it also keeps the Wi-Fi radio at full speed and
+ * runs the watchdogs. It never starts by itself at boot or after an update.
  */
 class ClusterService : Service() {
     private var wake: PowerManager.WakeLock? = null
@@ -79,6 +82,10 @@ class ClusterService : Service() {
     private var sched: ScheduledExecutorService? = null
     @Volatile private var socket: DatagramSocket? = null
     @Volatile private var alive = true
+    /** The app's screen is open or still in Recents: stay. Otherwise close once nothing runs (see [StayPolicy]). */
+    @Volatile private var heldByScreen = false
+    @Volatile private var quitting = false
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -115,6 +122,15 @@ class ClusterService : Service() {
             s.scheduleWithFixedDelay({
                 runCatching { if (KillAll.active || Cluster.busy) A11yGuard.check(this) }
             }, 15, 10, TimeUnit.SECONDS)
+            // Not held open by the screen and nothing left to do: close, so it only runs while it's used.
+            s.scheduleWithFixedDelay({
+                runCatching {
+                    if (StayPolicy.shouldClose(heldByScreen, Cluster.busy, KillAll.active, Cluster.comparing, Cluster.cleaning)) {
+                        Cluster.log("Nothing running and the app isn't open: closing")
+                        quit()
+                    }
+                }
+            }, 20, 5, TimeUnit.SECONDS)
         }
         Thread(::listen, "discovery").apply { isDaemon = true; start() }
         // Phones that freeze apps with the screen off (Red Magic) would stop this service from hearing anyone.
@@ -123,7 +139,37 @@ class ClusterService : Service() {
         Thread(::keepRadioAwake, "radio-awake").apply { isDaemon = true; start() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when {
+            intent?.action == ACTION_QUIT -> quit()
+            intent?.getBooleanExtra(EXTRA_SCREEN, false) == true -> heldByScreen = true
+            // intent == null: Android brought it back after its process was killed. Cluster.init puts back any
+            // apps the run left frozen; then it closes by itself, as nothing holds it open.
+        }
+        // Sticky only so a killed run still gets its apps put back; it doesn't keep ClusterSaver around.
+        return START_STICKY
+    }
+
+    /** Swiped away from Recents: close as soon as nothing runs (right away when idle). */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        heldByScreen = false
+        super.onTaskRemoved(rootIntent)
+    }
+
+    /** Quit: stop the run and Kill all, put every app back, leave the device list, then stop the service. */
+    fun quit() {
+        if (quitting) return
+        quitting = true
+        heldByScreen = false
+        update(this)
+        Thread {
+            runCatching { Cluster.shutdown() }.onFailure { Cluster.log("Quit: ${it.message}") }
+            mainHandler.post {
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+            }
+        }.apply { name = "quit"; start() }
+    }
 
     /** Full-speed Wi-Fi only while something runs. */
     private fun syncRadio() {
@@ -210,16 +256,20 @@ class ClusterService : Service() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
+        val quitIntent = PendingIntent.getService(
+            this, 1, Intent(this, ClusterService::class.java).setAction(ACTION_QUIT), PendingIntent.FLAG_IMMUTABLE
+        )
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setContentTitle("ClusterSaver")
             .setContentText(
-                (if (Cluster.state == Cluster.State.IDLE) "Idle · ready for Start cluster" else Cluster.state.label) +
+                (if (quitting) "Closing · putting apps back" else if (Cluster.state == Cluster.State.IDLE) "Idle · ready for Start cluster" else Cluster.state.label) +
                     (if (KillAll.active) " · Kill all on" else "") +
                     (if (ChargeCheck.warning.isNotEmpty()) " · ChargeHold was stopped: open it" else ""),
             )
             .setOngoing(true)
             .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Quit", quitIntent).build())
             .build()
     }
 
@@ -238,14 +288,27 @@ class ClusterService : Service() {
     companion object {
         private const val CHANNEL = "cluster"
         private const val NOTIF_ID = 7
+        private const val ACTION_QUIT = "com.qcenaman.clustersaver.QUIT"
+        private const val EXTRA_SCREEN = "screen"
         @Volatile private var instance: ClusterService? = null
 
-        fun start(ctx: Context) {
-            if (instance != null) {
+        val running: Boolean get() = instance != null
+
+        /** [fromScreen]: opened from the app's screen, which then holds it open until Quit or a swipe from Recents. */
+        fun start(ctx: Context, fromScreen: Boolean = false) {
+            val s = instance
+            if (s != null && !s.quitting) {
+                if (fromScreen) s.heldByScreen = true
                 update(ctx)
                 return
             }
-            ctx.startForegroundService(Intent(ctx, ClusterService::class.java))
+            ctx.startForegroundService(Intent(ctx, ClusterService::class.java).putExtra(EXTRA_SCREEN, fromScreen))
+        }
+
+        /** Quit from anywhere (button, notification, remote command). With the service already closed it only puts apps back. */
+        fun quit(ctx: Context) {
+            val s = instance
+            if (s != null) s.quit() else Thread { runCatching { Cluster.shutdown() } }.start()
         }
 
         fun update(ctx: Context) {
